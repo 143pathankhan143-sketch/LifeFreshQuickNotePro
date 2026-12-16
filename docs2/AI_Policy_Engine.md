@@ -8,13 +8,19 @@
 
 ---
 
+## Owner-approved scope override (A0 — 16 December 2026)
+
+LifeFresh QuickNote Pro is strictly a business CRM and productivity application, not a wellness, medical, healthcare, diagnosis or treatment application. Customer-provided health-condition notes are sensitive CRM recordkeeping only. The [canonical A0 owner scope and AI non-medical boundaries](../LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0) take precedence. Healthcare/HIPAA examples in this historical specification are not current product scope, legal applicability or certification.
+
+---
+
 ### 1. Engine Overview
 The **AI Policy Engine** is the governance and compliance control plane of the LifeFresh AI platform. It is responsible for defining, managing, validating, enforcing, updating, and auditing all operational, privacy, security, and behavioral policies across the entire platform. In a decentralized, edge-native, and offline-first environment, policies must act as immutable boundaries that govern the execution of the `AI_Rule_Engine.md` and the `AI_Decision_Engine.md`. The Policy Engine converts high-level compliance and organizational directives into machine-enforceable, cryptographically verifiable local constraints, guaranteeing that the AI system remains safe, secure, and compliant under all operating conditions.
 
 ---
 
 ### 2. Objectives
-* **Absolute Compliance Guardrails:** Enforce HIPAA, GDPR, CCPA, and custom enterprise compliance structures deterministically at the edge.
+* **Applicable Compliance Guardrails:** Enforce only verified, applicable data-protection and Google Play requirements for the business CRM. Do not assume HIPAA, healthcare classification or certification.
 * **Low-Overhead Evaluation:** Execute dynamic policy checks with extremely low latency (**<15ms**) to avoid slowing down user workflows.
 * **Cryptographic Verification:** Ensure all distributed policy definitions are signed, tamper-evident, and traceable to an authorized administrative source.
 * **Resilient Offline Enforcement:** Maintain strict policy evaluation states and audit trail logging when disconnected from enterprise networks.
@@ -86,7 +92,7 @@ Operational constraints are divided into functional categories to enable modular
 * **Global:** Core baseline rules mandated across the entire platform ecosystem.
 * **User:** Settings specified by individual users within permitted boundaries.
 * **Security:** Access control, encryption standards, and threat mitigation rules.
-* **Compliance:** Statutory guidelines (e.g., medical record access tracking).
+* **Compliance:** Verified applicable rules for sensitive CRM data (for example, customer-provided health-condition notes), not medical-record functionality.
 
 ---
 
@@ -116,7 +122,7 @@ User policies govern personal interface preferences, quiet hours, and data track
 
 ### 11. AI Behavior Policies
 AI behavior policies control the generation constraints of local LLM pipelines, managing style metrics, safety boundaries, and code-switching capabilities:
-* **Generative Scoping:** Restricts generated summaries to clinical fields retrieved strictly from local database queries.
+* **Generative Scoping:** CRM actions require explicit authorization and minimum context; health-condition fields are sensitive recordkeeping only. Apply the owner-approved non-medical AI boundaries.
 * **Tone Constraint:** Forces outputs to conform to defined professional profiles, blocking casual or non-neutral phrases.
 
 ---
@@ -131,7 +137,7 @@ Safety policies prevent hazardous or unstable actions:
 ### 13. Privacy Policies
 Privacy policies enforce local data minimization, redaction, and retention standards:
 * **On-Device Restriction:** Restricts raw telemetry collection to sanitized interaction events.
-* **PII Redaction:** Enforces regex-based redaction of patient names, medical IDs, and telephone numbers prior to any model ingestion.
+* **PII Redaction:** Mask customer identifiers and telephone numbers; exclude health-condition fields by default and require explicit authorization before any minimum necessary CRM context is considered.
 
 ---
 
@@ -143,7 +149,7 @@ Security policies dictate credential validation intervals, encryption parameters
 ---
 
 ### 15. Compliance Policies
-Compliance policies map to statutory frameworks (e.g., HIPAA). They mandate that every transaction accessing patient medical records must record a permanent, cryptographically signed trace.
+Compliance policies must map to verified applicable requirements for the actual business CRM. Healthcare/HIPAA examples are hypothetical, not a current product claim; sensitive CRM access still requires appropriate privacy and access controls.
 
 ---
 
@@ -259,7 +265,7 @@ A background evaluator runs periodic, non-blocking aggregations on policy logs, 
 ---
 
 ### 32. Logging
-Diagnostic log entries write to local encrypted files. No patient details or unmasked keys are allowed in logging outputs:
+Diagnostic log entries write to local encrypted files. No customer details, sensitive CRM notes or unmasked keys are allowed in logging outputs:
 
 ```
 [2026-07-09 16:55:11] [INFO] [POL_ENGINE] Loading global policy: pol_glob_baseline_001

@@ -4,6 +4,10 @@
 **Supersedes:** `AI_Status_Baseline_v2.md` (15 September 2026) and
 `AI_Documentation_to_Code_Mapping.md` (July 2026, historical only)
 
+## Owner-approved scope override (A0 — 16 December 2026)
+
+This document is a historical September 2026 snapshot, not current release scope or a current implementation certification. The owner selected BYOK-only AI-assisted CRM operations with per-account credentials and local-only drafts; LifeFresh QuickNote Pro is strictly a business CRM/productivity application, not a wellness, medical, healthcare, diagnosis or treatment application. Customer-provided health-condition notes are sensitive CRM recordkeeping only. The [canonical A0 owner scope](../LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0) and master plan gates take precedence over historical “pure chatbot” or agent-removal statements below.
+
 ## What changed vs v2
 
 On 16 September 2026 the entire deterministic **agent layer was deleted**
@@ -33,7 +37,7 @@ Kept (still part of the app):
 - `data/security/AIQuotaManager.kt` — BYOK key storage + quota for Settings UI.
 - Reminder/alarm machinery (`audio/`, `reminder/`) — not AI.
 
-## Current architecture (pure chatbot)
+## Historical architecture (September 2026 — pure chatbot snapshot)
 
 ```
 AIScreen ── AIChatViewModel ── AIChatRepository (Default)

@@ -7,23 +7,29 @@
 **Classification:** Enterprise Internal  
 
 > [!WARNING]
-> **LEGAL DISCLAIMER:** This document represents an engineering architecture and software specification designed to implement technical enforcement mechanisms. It does **NOT** constitute legal advice. All applicable laws, health regulations, and privacy standards (including HIPAA, GDPR, and localized statutes) must be reviewed and approved by qualified legal and compliance professionals prior to production deployment.
+> **LEGAL DISCLAIMER:** This document is an engineering specification, not legal advice or a certification. Applicable data-protection laws and Google Play requirements must be reviewed for the actual business CRM. HIPAA/healthcare examples below are illustrative only; they are not a claim that the app is a healthcare product or that those regulations apply. Medical functionality requires separate owner approval and compliance review.
+
+---
+
+## Owner-approved scope override (A0 — 16 December 2026)
+
+LifeFresh QuickNote Pro is strictly a business CRM and productivity application, not a wellness, medical, healthcare, diagnosis or treatment application. Customer-provided health-condition information is sensitive CRM recordkeeping only. The [canonical A0 owner scope](../LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0) takes precedence over historical clinical examples. Current production requirements are in master plan A5: accurate Data Safety/Health apps declarations based on actual shipped data/features, privacy policy, deletion/reporting operations and applicable Play rules; no automatic healthcare classification or certification.
 
 ---
 
 ### Purpose
-The **AI Compliance Engine** is the primary governance, policy enforcement, and audit-trail authority for the LifeFresh QuickNote Pro platform. Engineered to run natively on edge devices without relying on continuous internet access, this engine translates applicable regulatory, security, regional, and organizational healthcare requirements into enforceable, programmatic system controls. By validating and monitoring data ingestion, note storage, local AI execution, and user actions on-device, the Compliance Engine prevents violations of user privacy or clinical guidelines before they occur, keeping the system continuously compliant.
+The **AI Compliance Engine** is the primary governance, policy enforcement, and audit-trail authority for the LifeFresh QuickNote Pro platform. This specification describes possible controls for applicable data-protection, security, regional and Google Play requirements for a business CRM. It does not establish that a compliance engine is implemented, that healthcare regulations apply, or that the product is certified.
 
 ---
 
 ### Scope
-This specification governs the design, state evaluation logic, regional profiles, database schemas, API structures, and testing strategies of the on-device Compliance Engine. It covers data protection rules, consent boundaries, purpose limitations, explainable AI constraints, high-risk action checks, and encrypted logging pipelines. This engine is designed for cross-platform edge execution, including low-resource Android devices, mobile clinical stations, and secure enterprise environments.
+This specification governs the design, state evaluation logic, regional profiles, database schemas, API structures, and testing strategies of the on-device Compliance Engine. It covers data protection rules, consent boundaries, purpose limitations, explainable AI constraints, high-risk action checks, and encrypted logging pipelines. The current product scope is business CRM on Android; clinical stations and healthcare workflows are not part of the owner-approved product.
 
 ---
 
 ### Objectives
 * **Active Policy Enforcement:** Block non-compliant data access, unconsented storage, and unverified AI activities in **<5ms**, preventing data breaches.
-* **Region-Specific Adaptability:** Provide a modular policy model where regional parameters (HIPAA, GDPR, local statutes) are loaded via configurable profiles rather than hard-coded logic.
+* **Region-Specific Adaptability:** Any regulatory profile must be validated for applicability to the actual CRM, data flows and jurisdictions. HIPAA/healthcare examples are hypothetical, not a default requirement or certification.
 * **Deterministic Transparency:** Provide explanation templates for all local AI outputs to support regulatory explainability demands.
 * **Verifiable Evidence Trails:** Write tamper-proof compliance reports signed with device-specific cryptographic keys, preparing systems for direct corporate audits.
 
@@ -56,7 +62,7 @@ The Compliance Engine intercepts active operations, routing data and actions thr
 graph TD
     A[User Action / Data Input] --> B[Compliance Interception Gate]
     B --> C[Fetch Active Regional Policy Profile]
-    C --> D[Identify Required Controls HIPAA / GDPR / Org]
+    C --> D[Identify Verified Applicable Controls]
     D --> E[Evaluate Validation Logic]
     E --> F{Control Validation Passed?}
     F -->|No| G[Trigger Preventative Action Denied]
@@ -101,7 +107,7 @@ stateDiagram-v2
 ---
 
 ### 5. Multi-Domain Regulatory Configurations
-The compliance engine uses configurable parameter sheets to enforce different regional and organizational standards:
+The following profiles are illustrative architecture examples, not current product scope, legal applicability or owner-approved retention periods:
 
 ```mermaid
 graph TD
@@ -116,7 +122,7 @@ graph TD
     E -->|Requires| I[CustomRedactions, ManagedSyncLimits]
 ```
 
-* **HIPAA Configuration Profile:** Enforces patient identifier redaction, restricts note sharing outside corporate networks, and preserves transaction logs for audit retention.
+* **Hypothetical HIPAA Profile:** Not applicable by default to this business CRM. Sensitive customer-provided health-condition data still requires privacy, consent and access controls; do not claim HIPAA compliance.
 * **GDPR Configuration Profile:** Enforces explicit user consent boundaries, supports "Right to Be Forgotten" purges, and restricts on-device caching intervals.
 * **Indian DPDP Configuration Profile:** Manages local data storage, restricts cloud sync paths, and requires clear explainability reports for AI-driven summaries.
 * **Organizational Rules Profile:** Custom enterprise parameters dictating working hours, device sharing guidelines, and minimum diagnostic security checks.
@@ -128,11 +134,11 @@ The following control matrix guides active systems based on region configuration
 
 | Reg Profile | Action | User Role | Consent Present? | Current Environment | Outcome Action |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **HIPAA** | Export Note PDF | Clinician | Yes | Secure Hospital Wifi | Allow Export, Log Audit Record |
-| **HIPAA** | Export Note PDF | Clinician | No | Secure Hospital Wifi | Block Export, Prompt Consent |
-| **GDPR** | Process Local AI | Patient | Yes | Home / Disconnected | Run Model, Save Evidence |
-| **GDPR** | Process Local AI | Patient | No | Home / Disconnected | Block Model, Request Consent |
-| **DPDP** | Sync Note Data | Clinician | Yes | Public Wifi | Block Sync, Store to Offline Cache |
+| **CRM privacy example** | Export Note PDF | CRM user | Yes | User-selected destination | Allow only after verified consent and safe export |
+| **CRM privacy example** | Export Note PDF | CRM user | No | User-selected destination | Block sensitive sharing; request explicit consent |
+| **Applicable privacy rule (example)** | Process AI request | CRM user | Yes | Local/offline | Apply actual approved data policy; do not assume a regulatory classification |
+| **Applicable privacy rule (example)** | Process AI request | CRM user | No | Local/offline | Block sensitive sharing; request consent |
+| **Applicable privacy rule (example)** | Sync CRM data | CRM user | Yes | Public Wifi | Apply verified security and approved sync policy |
 
 ---
 
@@ -426,4 +432,4 @@ This prevents manual database edits or record deletion, validating system compli
 ---
 
 ### Conclusion
-The AI Compliance Engine provides a secure, predictable, and local framework designed to translate healthcare and corporate regulations into programmatic system controls. By combining modular compliance profiles, deterministic evaluation logic, and hardware-signed evidence logs, the Engine ensures the host platform remains safe, stable, and compliant under all operating conditions.
+This is a historical engineering specification. Current production scope is business CRM; applicable privacy/Play requirements and actual implementation must be verified separately. No healthcare compliance, certification or medical functionality is implied.

@@ -8,9 +8,15 @@
 
 ---
 
+## Owner-approved scope override (A0 — 16 December 2026)
+
+LifeFresh QuickNote Pro is strictly a business CRM and productivity application, not a wellness, medical, healthcare, diagnosis or treatment application. Health-condition information is customer-provided CRM recordkeeping only and is sensitive. Historical wellness/clinical examples in this document are not current product positioning or proof of implementation. The [canonical A0 owner scope and AI non-medical boundaries](../LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0) take precedence. AI is BYOK-only with per-account keys; drafts are local-only and existing cloud drafts are preserved for review.
+
+---
+
 ## 1. Conversation Philosophy
 
-The conversational interface of LifeFresh QuickNote Pro is modeled not as an entertainer or generalist chat buddy, but as an **invisible, highly efficient clinical registrar**. The philosophy of our interface centers on cognitive offloading, predictable accuracy, and extreme utility for busy wellness coaches, nutritionists, and lifestyle mentors.
+The conversational interface of LifeFresh QuickNote Pro is modeled as an **administrative assistant for business CRM and productivity**. The philosophy centers on cognitive offloading, predictable accuracy and utility for users managing leads, customer records and follow-ups; it does not provide clinical services.
 
 ### 1.1 Core Principles of LifeFresh UX Writing
 
@@ -304,7 +310,7 @@ If a user is editing "Client A" and suddenly dictates notes about "Client B," th
 
 ## 12. Conversation Recovery
 
-Wellness coaches work in busy environments. The AI is designed to recover naturally from interruptions, corrections, or canceled commands without losing data.
+Business CRM users work in busy environments. The AI is designed to recover naturally from interruptions, corrections, or canceled commands without losing data.
 
 ### 12.1 Recovery Scenarios and Flows
 
@@ -349,15 +355,15 @@ All AI-generated text must be clean, highly structured, and designed for fast vi
 
 ---
 
-## 14. Wellness CRM Communication
+## 14. Business CRM Communication
 
-Our AI sounds like a seasoned, professional administrative assistant working directly with wellness mentors and lifestyle coaches.
+Our AI sounds like a professional administrative assistant for business CRM users. Health-condition notes are customer-provided recordkeeping only, never diagnosis or treatment.
 
 ### 14.1 Professional Terminology Guidelines
 
 | Raw User Term | Conversational Slop (PROHIBITED ❌) | LifeFresh Professional Term (MANDATORY ✅) |
 |---|---|---|
-| **Disease** | *"Sick client"*, *"Illness"* | **"Wellness Profile / Target Area"** |
+| **Customer-provided health condition** | *"Sick client"*, *"Illness"*, diagnosis or treatment advice | **"Customer-provided health-condition note (CRM recordkeeping only)"** |
 | **Category** | *"List"*, *"Folder"* | **"Client Status Group / Category"** |
 | **Reminder** | *"Alarm"*, *"Buzz"* | **"Scheduled Follow-up / Check-in Alert"** |
 | **Backup** | *"Cloud save"*, *"Internet copy"* | **"Secure Database Cloud Sync / Vault"** |
@@ -376,7 +382,7 @@ When the app receives invalid commands, conflicting inputs, or repetitive reques
 
 ## 16. Voice Conversation Rules
 
-To prepare the application for future voice-based coaching features, our conversational styles are designed for natural, comfortable spoken interactions.
+To prepare for future voice-based CRM input, our conversational styles are designed for natural, comfortable spoken interactions; microphone use must be intentional and disclosed.
 
 ```
 +-----------------------------------------------------------------+
@@ -425,8 +431,8 @@ The Conversation Rulebook is built using a modular framework, ensuring future fe
 ```
 
 ### 17.1 Modular Conversational Extensions
-*   **Continuous Voice Stream AI:** Supports ambient voice recording during coaching sessions, automatically converting key goals and metrics into structured database notes.
-*   **OCR Note Scanner:** Adds camera-based document scanning, extracting handwritten session logs and health metrics to build a visual client progress timeline.
+*   **Intentional Voice Input:** Future CRM voice input must be user-triggered, with disclosure and permission controls; ambient recording is not approved by this scope.
+*   **OCR Note Scanner:** Any future camera-based CRM note capture requires separate scope/privacy review; it is not medical diagnostics or a health-metrics product.
 *   **WhatsApp API Gateway:** Integrates direct WhatsApp check-ins, letting coaches send scheduled reminders and session summaries to their clients automatically.
 
 ---
@@ -454,7 +460,7 @@ These 75 Golden Rules form the core constitution of the LifeFresh AI Conversatio
 14. **Require Clean Names:** Client profiles must include a valid first and last name; saving profiles with single characters or empty names is blocked.
 15. **Sanitize Numerical Strings:** Telephone numbers must be stripped of all letters, spaces, and formatting characters before writing to database tables.
 16. **Block Empty Database Writes:** Any note or update request containing only whitespace or filler words must be discarded.
-17. **Strict Field Length Guards:** Client names and clinical notes must match designated length constraints to prevent database layout shifts.
+17. **Strict Field Length Guards:** Client names and CRM notes must match designated length constraints to prevent database layout shifts.
 18. **Cross-Reference Email Formats:** The system must validate email addresses using standard pattern matching before saving.
 19. **Protect Historic Logs:** Active session histories and call logs cannot be edited once saved.
 20. **Owner Data Control:** The user retains complete ownership of their database files and must be able to export or delete all data at any time.
@@ -530,4 +536,4 @@ These 75 Golden Rules form the core constitution of the LifeFresh AI Conversatio
 
 ## Conclusion
 
-By standardizing every human interaction and enforcing these strict 75 Golden Rules, LifeFresh QuickNote Pro ensures that AI assistance remains **predictable, secure, and helpful**. This structured foundation protects patient privacy, maintains database consistency, and empowers wellness mentors with an administrative assistant they can trust completely.
+By standardizing every human interaction and enforcing these strict 75 Golden Rules, LifeFresh QuickNote Pro ensures that AI assistance remains **predictable, secure, and helpful**. This structured foundation protects customer privacy, maintains database consistency, and supports business CRM users with an administrative assistant; it does not provide medical functionality.
