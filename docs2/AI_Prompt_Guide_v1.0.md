@@ -8,6 +8,12 @@
 
 ---
 
+## Owner-approved scope override (A0 — 16 December 2026)
+
+LifeFresh QuickNote Pro is strictly a business CRM and productivity application, not a wellness, medical, healthcare, diagnosis or treatment application. Customer-provided health-condition notes are sensitive CRM recordkeeping only. Historical wellness/clinical examples are not current product positioning or implementation evidence. The [canonical A0 owner scope and AI non-medical boundaries](../LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0) take precedence for development prompts and safety rules.
+
+---
+
 ## 1. Prompt Engineering Philosophy
 
 In modern software engineering, developer-agent interactions must transition from a probabilistic, unpredictable chat model to a **deterministic, incremental, and architecture-preserving protocol**. 
@@ -604,7 +610,7 @@ These 100 Golden Rules form the core constitution of the AI Prompt Engineering S
 14. **Require Clean Names:** Client profiles must include a valid first and last name; saving profiles with single characters or empty names is blocked.
 15. **Sanitize Numerical Strings:** Telephone numbers must be stripped of all letters, spaces, and formatting characters before writing to database tables.
 16. **Block Empty Database Writes:** Any note or update request containing only whitespace or filler words must be discarded.
-17. **Strict Field Length Guards:** Client names and clinical notes must match designated length constraints to prevent database layout shifts.
+17. **Strict Field Length Guards:** Client names and CRM notes must match designated length constraints to prevent database layout shifts.
 18. **Cross-Reference Email Formats:** The system must validate email addresses using standard pattern matching before saving.
 19. **Protect Historic Logs:** Active session histories and call logs cannot be edited once saved.
 20. **Owner Data Control:** The user retains complete ownership of their database files and must be able to export or delete all data at any time.
@@ -683,7 +689,7 @@ These 100 Golden Rules form the core constitution of the AI Prompt Engineering S
 81. **Clear Storage Directories:** Export files must be written only to standard, authorized system folders (such as Downloads), preventing hidden directories.
 82. **Encrypt Cached Records:** Image files, thumbnails, and cache notes must use secure local encryption.
 83. **Explicit Data Share Consent:** The app must obtain explicit user consent before sending diagnostics or sync stats.
-84. **No Direct Interprocess Communication:** The CRM application blocks direct data sharing with other apps to protect patient privacy.
+84. **No Direct Interprocess Communication:** The CRM application must not share sensitive customer data without explicit user authorization; this protects customer privacy.
 85. **Lock Sandbox Folders:** Local data storage folders are private and inaccessible to other apps.
 86. **Protect Sync Channels:** All background updates use encrypted networks to prevent data intercepts.
 87. **Check File Types on Import:** Only standardized `.json` file formats are allowed during local imports; other file extensions are rejected.
@@ -698,11 +704,11 @@ These 100 Golden Rules form the core constitution of the AI Prompt Engineering S
 96. **De-Identify Sync Logs:** Cloud sync histories are stripped of metadata, names, and contact details.
 97. **Wipe Scratchpad Memory on Minimize:** Temporary scratchpads and buffer lists are cleared immediately when the app is minimized.
 98. **Block Screen Recording in Vaults:** The app prevents screen captures and video recordings while viewing sensitive wellness records or backup menus.
-99. **Strict Adherence to Laws:** The data model and security controls comply with standard health privacy regulations.
+99. **Applicable Law and Play Requirements:** Verify applicable data-protection and Play requirements for sensitive CRM data; do not claim healthcare regulation compliance or certification without separate scope and evidence.
 100. **Maintain the Constitution:** All updates, integrations, and new features must align perfectly with this prompt standard.
 
 ---
 
 ## Conclusion
 
-By establishing these strict prompt engineering guidelines and enforcing these 100 Golden Prompt Rules, LifeFresh QuickNote Pro ensures that development remains **predictable, safe, and maintainable**. This structured foundation guides both developer and AI assistant toward building a high-quality wellness management platform that coaches and clinicians can trust.
+By establishing these strict prompt engineering guidelines and enforcing these 100 Golden Prompt Rules, LifeFresh QuickNote Pro ensures that development remains **predictable, safe, and maintainable**. This structured foundation guides development of a business CRM and productivity application; it does not authorize a wellness, medical or clinical platform.

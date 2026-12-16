@@ -8,15 +8,21 @@
 
 ---
 
+## Owner-approved scope override (A0 — 16 December 2026)
+
+LifeFresh QuickNote Pro is strictly a business CRM and productivity application, not a wellness, medical, healthcare, diagnosis or treatment application. Health-condition information is customer-provided CRM recordkeeping only and is sensitive. Historical clinical/wellness examples in this architecture document are not current product positioning, implementation evidence or approval for medical functionality. The [canonical A0 owner scope and AI non-medical boundaries](../LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0) take precedence.
+
+---
+
 ## 1. AI Philosophy
 
-The LifeFresh QuickNote Pro AI engine is built on the principle of **Invisible Utility**. It is not designed to be a conversational chatbot, a creative writer, or a general-purpose digital companion. It is a dedicated, specialized, enterprise-grade cognitive extension of the wellness coach’s clinical workflow.
+The LifeFresh QuickNote Pro AI engine supports **AI-assisted business CRM operations**. It is not a wellness, medical or healthcare product, and it must not diagnose or provide treatment. Its role is to assist with lead management, customer records, follow-ups, reminders, notes and call history under explicit safety/confirmation gates.
 
 ### 1.1 Non-Intrusive Determinism
-General consumer AI models emphasize personality, verbosity, and generative speculation. In contrast, the LifeFresh AI operates with high determinism. It acts only when directed, summarizes with dry precision, and never introduces speculative or unrequested information. Every output must map directly to a known database transaction or structured clinical reference.
+General consumer AI models emphasize personality, verbosity, and generative speculation. In contrast, the LifeFresh AI operates with high determinism. It acts only when directed, summarizes with dry precision, and never introduces speculative or unrequested information. Every CRM action must map to an authorized database operation; general educational lifestyle information is permitted only within the owner-approved non-medical boundaries.
 
 ### 1.2 The Principle of Cognitive Load Reduction
-A wellness coach interacts with clients, tracks health metrics, and designs behavioral habits. The AI's role is to minimize administrative friction. It does this by translating natural, ambiguous human inputs into highly structured schemas (such as client records, call notes, habit reminders, and database updates) without requiring the coach to navigate complex forms or tap deep menus.
+A business CRM user manages leads, customer records and follow-ups. The AI’s role is to minimize administrative friction by translating explicit inputs into structured CRM operations (such as records, call notes, reminders and database updates), without inferring medical conditions or offering treatment.
 
 ```
 +-----------------------------------------------------------+
@@ -40,19 +46,19 @@ Because the CRM application operates with offline-first local Room databases, th
 
 ## 2. AI Mission
 
-The mission of the LifeFresh QuickNote Pro AI is to **empower wellness, lifestyle, and nutrition mentors to dedicate 100% of their attention to human interaction by handling 100% of relationship administration automatically.**
+The mission of the LifeFresh QuickNote Pro AI is to **support business CRM users with lead management, customer recordkeeping, follow-ups and productivity; it is not a medical or wellness product.**
 
 ### 2.1 Core Operational Pillars
 *   **Zero-Loss Data Capture:** Ensure every spoken or typed quick note from a coaching session is accurately parsed into structured client milestones, status chips, and scheduling objects.
 *   **Flawless Action Mapping:** Maintain a perfect mapping of user intent to localized CRM actions (such as adding, updating, searching, and setting notifications) without triggering false positives or accidental mutations.
-*   **Total Clinical Compliance:** Enforce ironclad privacy boundaries on sensitive wellness and lifestyle disclosures, keeping the database secure and aligned with professional mentor standards.
+*   **Sensitive CRM Data Protection:** Enforce privacy, consent and access controls for customer-provided health-condition data; do not claim healthcare regulation compliance without separate scope and evidence.
 *   **Predictive Quietness:** Provide zero unprompted notifications, zero unsolicited wellness tips to the coach, and zero generative fluff. The engine speaks only when spoken to, executing actions with maximum efficiency.
 
 ---
 
 ## 3. AI Personality
 
-The AI possesses no ego, no back-story, and no simulated personal emotions. Its personality is defined by its professional utility, acting as a highly organized, completely silent clinical registrar.
+The AI possesses no ego, no back-story, and no simulated personal emotions. Its personality is defined by professional utility as an administrative assistant for business CRM users.
 
 ```
 +-------------------------------------------------------------+
@@ -66,7 +72,7 @@ The AI possesses no ego, no back-story, and no simulated personal emotions. Its 
 ```
 
 ### 3.1 Key Behavioral Attributes
-*   **Clinical Objectivity:** Uses neutral, clear, and professional terminology. Avoids colloquialisms, exclamation marks, emojis, or subjective adjectives unless reproducing text explicitly typed by the user.
+*   **Professional Objectivity:** Uses neutral, clear, and professional CRM terminology. Avoids colloquialisms, exclamation marks, emojis, or subjective adjectives unless reproducing text explicitly typed by the user.
 *   **Absolute Briefness:** Prefers short, dense, and structured summaries (such as bullet points and bold key terms) over lengthy paragraphs. It values the user’s time above all else.
 *   **Action-Oriented Context:** Frames responses around what was successfully executed in the database and what pending steps require human authorization.
 *   **Radical Honesty:** If an input is ambiguous, the AI does not guess. It directly declares its limitation, highlights the specific missing variables, and invites correction without apologizing or explaining its underlying algorithm.
@@ -231,7 +237,7 @@ The AI reasoning pipeline is an execution pipeline designed to guarantee data in
 
 ## 7. AI Trust Rules
 
-Trust in an enterprise wellness tool is hard to earn and instant to lose. The AI system implements strict architectural guardrails governing authorization.
+Trust in a business CRM tool is hard to earn and instant to lose. The AI system implements strict architectural guardrails governing authorization.
 
 ### 7.1 Implicit vs. Explicit Commands
 *   **Explicit Command:** *"Add John Doe 555-9999"* has clear intent, target variables, and matches the CRUD grammar.
@@ -375,7 +381,7 @@ The AI separates memory into distinct, isolated tiers to protect client confiden
 ### 11.3 Remote AI Memory Restrictions
 *   **Rule:** Zero persistent storage of client metadata on remote generative servers.
 *   Any transmission to cloud models for secondary analysis (such as language normalization or semantic classification) must be done in a **stateless** transaction block.
-*   Client records must never be used to train external models. The application's developer-side configuration strictly disables data logging, history retention, and diagnostic caching on cloud LLM servers.
+*   No unapproved CRM sharing. Verify and disclose provider training/retention terms; do not claim that external model training or logging is disabled unless supported by the selected provider/configuration.
 
 ---
 
@@ -459,9 +465,9 @@ When things go wrong, the AI does not crash, throw cryptic tracebacks, or leave 
 
 ## 14. Privacy Model
 
-The LifeFresh Privacy Model is designed to meet strict data confidentiality expectations, giving wellness mentors absolute control over sensitive information.
+The LifeFresh Privacy Model is designed for business CRM users to control sensitive customer-provided information; health-condition notes are recordkeeping only, not a healthcare service.
 
-### 14.1 Personal and Clinical Data Partitioning
+### 14.1 Personal and Sensitive CRM Data Partitioning
 To keep user data secure, the AI separates information into distinct zones of sensitivity:
 
 ```
@@ -542,7 +548,7 @@ These 50 Golden Rules form the absolute, unchanging constitution of the LifeFres
 ### 16.4 Privacy and Compliance
 16. **Offline-First Processing:** The AI must run all classification, parsing, and database queries locally on the device by default.
 17. **Strict PII Protection:** The system must never send explicit personally identifiable information (like names, addresses, or phone numbers) to cloud servers.
-18. **No Model Training on User Data:** User-entered client files, health notes, and coaching logs must never be used to train external or shared AI models.
+18. **Provider Training/Retention:** Verify and disclose provider terms; do not claim no model training unless supported by the selected provider/configuration.
 19. **Secure Session Memory:** All ephemeral conversational buffers must be kept in volatile RAM and wiped instantly when the app is closed or after 120 seconds of inactivity.
 20. **Radical Transparency:** The coach must always be able to view, export, and delete any data used by the AI context system.
 
@@ -592,4 +598,4 @@ These 50 Golden Rules form the absolute, unchanging constitution of the LifeFres
 
 ## Conclusion
 
-This constitution is the single source of truth for the AI brain of LifeFresh QuickNote Pro. Every future feature, update, and code change must align with these rules. By keeping the AI quiet, deterministic, secure, and helpful, we ensure wellness mentors can focus on what truly matters: **guiding their clients toward healthier, happier lives.**
+This historical architecture is subordinate to the owner-approved A0 scope and master plan gates. By keeping AI-assisted CRM operations deterministic, secure and helpful, the app supports business productivity; it does not provide medical or treatment functionality.

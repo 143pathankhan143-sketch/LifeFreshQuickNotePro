@@ -7,6 +7,17 @@ source of truth, Firestore is an optional sync target.
 **Package:** `com.lifefreshcrm.pro.inkgql` · **Version:** 1.0.1 (code 2)
 **minSdk:** 24 · **targetSdk / compileSdk:** 36
 
+## Owner-approved product and privacy scope (A0 — 16 December 2026)
+
+LifeFresh QuickNote Pro is strictly a **business CRM (Customer Relationship Management) and productivity application**, not a wellness, medical, healthcare, diagnosis or treatment application. Its purpose is lead management, customer record management, follow-up scheduling, reminders, call history, notes and AI-assisted CRM operations. Existing health-condition information is recorded only as **customer-provided information for CRM recordkeeping**; it is sensitive personal information and must receive appropriate privacy, consent, security and access controls.
+
+- AI release mode: **BYOK-only**; embedded developer keys must stay empty, with no fallback to developer-paid providers. Credentials are **per-account**; account switching must not reuse another user’s key.
+- Drafts are **local-only**, included in explicit local backups and never uploaded. Existing cloud drafts must be preserved for owner review, not automatically erased.
+- AI must never diagnose; prescribe or recommend medicines, tablets, injections, supplements or medical treatments; recommend starting, stopping or changing prescribed medication; provide personalized treatment plans; or claim that natural products, fruits, herbs or foods can cure or treat diseases. General educational information about fruits, vegetables, balanced diets, nutrition, hydration and healthy lifestyle habits is permitted. Refer medical questions and condition-specific dietary advice to qualified healthcare professionals. No medical/treatment functionality without explicit owner approval.
+- **Privacy policy / public operations:** data retention policy is pending finalization; end-to-end account deletion and public deletion-request URL verification are pending; AI content reporting endpoint is pending implementation/verification. Support: `lifefresh101@gmail.com` (operational verification pending). This is an owner-approved documentation scope, not a published policy or a claim that runtime safeguards are complete. Public/in-app privacy policy and terms alignment is required in A5; AI runtime safeguards are gated by A1/A5.
+
+See the [Master Fix Plan A0 owner scope](LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0), [A0 baseline/decision report](docs2/A0_Baseline_Report.md) and [privacy policy scope draft](docs2/A0_Privacy_Policy_Scope.md) (not published). Older `docs2/` wellness/clinical wording is historical/speculative and does not define the current product scope.
+
 > This repository previously shipped the whole project inside
 > `remix-lifefresh-quick-note-pro.zip`. The zip has been unpacked so the sources,
 > build scripts and docs are real, reviewable files. The original archive is still
@@ -20,7 +31,7 @@ source of truth, Firestore is an optional sync target.
 | --- | --- | --- |
 | **Dashboard** | Lead analytics, performance overview, pending/completed counts | `ui/screens/DashboardTab.kt` |
 | **Leads** | Lead CRUD, native search, multi-select filters, bulk ops, WhatsApp follow-up | `ui/screens/LeadsTab.kt`, `leads/` |
-| **AI chat** | Pure chatbot: Gemini/Groq provider routing, quota guard, durable per-user conversations | `ai/chat/`, `ui/screens/AIScreen.kt` |
+| **AI chat** | AI-assisted CRM operations; owner-selected BYOK-only release target, with strict non-medical boundaries; runtime/privacy gates remain pending | `ai/chat/`, `ui/screens/AIScreen.kt` |
 | **Reminders** | Exact alarms, 10 ringtones, snooze/dismiss/complete actions, boot reschedule | `audio/`, `reminder/` |
 | **Sync** | Outbox / conflict / checkpoint tables, WorkManager auto-sync | `sync/` |
 | **Reports** | PDF export via FileProvider | `pdf/PdfGenerator.kt`, `ui/screens/ReportsTab.kt` |
@@ -93,12 +104,11 @@ gradle/libs.versions.toml  version catalog
 
 `docs2/` holds the specification set for the AI subsystem.
 
-- **Start here for current truth:** `docs2/AI_Status_Baseline_v3.md` — the
-  feature-by-feature status sheet (Ready / Partial / Disconnected / Planned /
-  Deferred), updated at the end of every implementation phase. The deterministic
-  agent layer (intent parsing, action dispatch, lead-AI workflow, voice engine,
-  AI proxy) was removed on 16 September 2026; the app is a pure chatbot now and
-  the agent will be rebuilt from scratch later.
+- **Current owner scope and production gates:** `LifeFresh_QuickNote_Pro_Master_Fix_Plan.md` (A0 decisions) and `docs2/A0_Baseline_Report.md`.
+  `docs2/AI_Status_Baseline_v3.md` is a historical September 2026 snapshot; its
+  “pure chatbot” and agent-removal statements are not the current owner release
+  scope. Current source/feature verification and safe AI-assisted CRM operations
+  remain subject to the master plan gates.
 - `docs2/DB_Migration_Policy.md` — Room migration rules (no destructive
   fallbacks, batched version bumps, migration tests mandatory).
 - `docs2/AI_Documentation_to_Code_Mapping.md` — the original (July 2026)

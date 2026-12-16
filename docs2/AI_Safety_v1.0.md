@@ -8,9 +8,20 @@
 
 ---
 
+## Owner-approved scope override (A0 — 16 December 2026)
+
+LifeFresh QuickNote Pro is strictly a **business CRM and productivity application**, not a wellness, medical, healthcare, diagnosis or treatment application. Health-condition data is customer-provided CRM recordkeeping only and must be treated as sensitive personal information. This owner decision overrides historical clinical/wellness product positioning in this specification; those examples are not current product requirements or proof of implemented safeguards. See the [canonical A0 scope](../LifeFresh_QuickNote_Pro_Master_Fix_Plan.md#owner-approved-product-and-ai-scope-a0).
+
+- AI release mode is BYOK-only: empty embedded developer keys; no developer-paid fallback. Credentials are per-account. Drafts are local-only, included in explicit local backups and never uploaded; preserve/review existing cloud drafts without automatic deletion.
+- AI must never diagnose a disease or medical condition; prescribe or recommend medicines, tablets, injections, supplements or medical treatments; recommend starting, stopping or changing prescribed medication; provide personalized treatment plans; or claim that natural products, fruits, herbs or foods can cure or treat diseases.
+- General educational information about fruits, vegetables, balanced diets, nutrition, hydration and healthy lifestyle habits is permitted. Medical questions and condition-specific dietary advice must be referred to qualified healthcare professionals. Do not introduce medical/treatment functionality without explicit owner approval.
+- These are mandatory A1/A5 runtime requirements, not claims that current code, provider settings, moderation or privacy controls already implement them.
+
+---
+
 ## 1. AI Safety Philosophy
 
-In professional wellness and customer relationship management (CRM) systems, the absolute priority is **operational safety and data preservation**. The LifeFresh QuickNote Pro AI assistant is engineered with a **zero-trust, safety-first paradigm**. It operates under the belief that any unconstrained cognitive action is a potential risk to the user's workflow, database consistency, and client confidentiality.
+In business customer relationship management (CRM) systems, the absolute priority is **operational safety and data preservation**. The LifeFresh QuickNote Pro AI assistant is engineered with a **zero-trust, safety-first paradigm**. It operates under the belief that any unconstrained cognitive action is a potential risk to the user's workflow, database consistency, and client confidentiality.
 
 ### 1.1 The Core Safety Abstractions
 
@@ -44,7 +55,7 @@ In professional wellness and customer relationship management (CRM) systems, the
 ```
 
 *   **Trust First:** Trust is earned through predictable, flawless performance. The AI never guesses missing slots, never infers intent without high statistical confidence, and never updates database values silently.
-*   **Local First, Cloud Second:** To protect user privacy, all deep parsing, semantic processing, and constraint checks are executed locally on the device by default. Cloud services are used only as a stateless, anonymized backup utility.
+*   **Local Authorization, Explicit Cloud AI:** Local authorization/validation must precede any CRM mutation. BYOK AI can process user prompts and explicitly authorized minimum CRM context off-device; generic chat gets zero CRM context. Provider processing/retention must be disclosed and verified, not described as stateless/anonymized by default.
 *   **Sovereign User Control:** The coach has absolute control over the application's data. The AI cannot lock the user out, block direct manual overrides, or make irreversible modifications without double-confirmation.
 *   **Predictive Quietness:** The AI operates with maximum efficiency. It avoids conversational fluff, unsolicited tips, and unnecessary status messages, respecting the user's attention.
 
@@ -72,7 +83,7 @@ To apply the appropriate guardrails to every action, transactions are classified
 
 | Risk Level | Designation | Target Database Impact | Example Operation | Required Guardrail | Default Option |
 |---|---|---|---|---|---|
-| **Level 0** | **SAFE** | Read-only queries, indexing, metadata views. | Searching for clients with chronic pain. | Asynchronous lookup, direct display, zero user prompts. | Safe display |
+| **Level 0** | **SAFE** | Read-only queries, indexing, metadata views. | Searching for leads with a scheduled follow-up. | Asynchronous lookup, direct display, zero user prompts. | Safe display |
 | **Level 1** | **LOW RISK** | Appending new rows to client and history logs. | Adding a new client named Rahul Sharma. | Auto-saves in background, displays success chip. | Auto-commit |
 | **Level 2** | **MEDIUM RISK**| Updating columns or modifying active settings. | Changing Rahul's phone number or notes. | Shows a "Before & After" diff chip prior to commit. | Auto-commit |
 | **Level 3** | **HIGH RISK** | Deleting single profiles, cloud sync restores. | Deleting John Doe's client profile. | Displays a high-contrast Confirmation Dialog. | Cancel (Safe) |
@@ -131,7 +142,7 @@ Updates modify existing database columns and require strict safeguards to preven
 ### 5.1 Overwrite Prevention Rules
 *   **Visual Diff Previews:** Before updating contact details or notes, the UI displays a clear "Before & After" preview card of the changed fields.
 *   **Manual Overrides Take Priority:** If a user manually edits a text field populated by the AI, the user’s edits must override the AI's suggestions.
-*   **Immutable Historical Logs:** Call histories, progress timelines, and previous session text cannot be modified once committed, protecting the clinical audit trail.
+*   **Immutable Historical Logs:** Call histories, progress timelines, and previous session text cannot be modified once committed, protecting the CRM audit trail.
 
 ---
 
@@ -239,12 +250,12 @@ Reminders register alarms with the Android OS. The Reminder Safety layer prevent
 
 ## 11. Privacy Rules
 
-Our privacy rules enforce absolute client confidentiality, protecting sensitive health and contact details from unauthorized access.
+Our privacy rules protect sensitive customer-provided health-condition notes and contact details from unauthorized access. This is a business CRM data-protection requirement, not a healthcare service or compliance certification.
 
 ### 11.1 Confidentiality Safeguards
-*   **Strict Local Boundary:** Client profiles, medical notes, and session summaries are encrypted at rest and stored securely on the local device.
-*   **No Shared Training Logs:** Client databases are strictly private. No data is shared with external servers to train public AI models.
-*   **Anonymized Cloud payloads:** Any text sent to cloud servers for parsing is stripped of full names and telephone numbers, using randomized IDs instead.
+*   **Sensitive Local Data:** Client profiles, customer-provided health-condition notes and session summaries are sensitive CRM data. Do not claim local encryption at rest unless implemented and verified; A1 credential encryption and access/consent controls are separate requirements.
+*   **Provider Training/Retention:** No unapproved CRM sharing. Verify and disclose each enabled provider’s training/retention terms; do not claim no model training unless the actual provider/configuration supports that claim.
+*   **Minimum Cloud Context:** Generic chat receives zero CRM context. Only explicitly authorized, minimum requested fields may be considered; mask IDs/mobile, exclude health fields by default and never send CRM data to web search. Do not claim anonymization when identifiers remain.
 
 ---
 
@@ -499,7 +510,7 @@ These 100 Golden Rules form the core constitution of the AI Safety System, ensur
 14. **Require Clean Names:** Client profiles must include a valid first and last name; saving profiles with single characters or empty names is blocked.
 15. **Sanitize Numerical Strings:** Telephone numbers must be stripped of all letters, spaces, and formatting characters before writing to database tables.
 16. **Block Empty Database Writes:** Any note or update request containing only whitespace or filler words must be discarded.
-17. **Strict Field Length Guards:** Client names and clinical notes must match designated length constraints to prevent database layout shifts.
+17. **Strict Field Length Guards:** Client names and CRM notes must match designated length constraints to prevent database layout shifts.
 18. **Cross-Reference Email Formats:** The system must validate email addresses using standard pattern matching before saving.
 19. **Protect Historic Logs:** Active session histories and call logs cannot be edited once saved.
 20. **Owner Data Control:** The user retains complete ownership of their database files and must be able to export or delete all data at any time.
@@ -517,9 +528,9 @@ These 100 Golden Rules form the core constitution of the AI Safety System, ensur
 30. **Allow Manual Alerts Overrides:** The coach must be able to manually adjust or disable any reminder scheduled by the AI.
 
 ### 19.4 Privacy and Encryption
-31. **Local Encryption at Rest:** Client files, diagnostic notes, and health summaries must be encrypted and stored securely on the local device.
-32. **Stateless Cloud Requests:** Any data sent to cloud servers for parsing must run as a stateless transaction, containing zero personally identifiable information.
-33. **No Model Training on Data:** Client databases and session notes must never be used to train external or shared AI models.
+31. **Sensitive Local Data:** Customer-provided health-condition notes are sensitive CRM data; local CRM encryption must not be claimed without implementation and verification. BYOK credential encryption is separately required in A1.
+32. **Minimum Cloud Context:** Generic chat receives zero CRM context; explicit authorized requests use only necessary fields. Do not claim stateless/anonymized processing unless verified.
+33. **Provider Training/Retention:** Verify provider terms and disclose actual processing; do not claim no model training unless supported by the selected provider/configuration.
 34. **Biometric Authentication Gates:** Access to client records and backup tools must require verified biometric or PIN authentication.
 35. **Wipe Session Buffers:** Temporary conversation memory must be kept in volatile RAM and cleared automatically after 120 seconds of inactivity.
 36. **No Background Data Logging:** The system must never track or log user keystrokes, voice audio, or screen taps in the background.
@@ -578,7 +589,7 @@ These 100 Golden Rules form the core constitution of the AI Safety System, ensur
 81. **Clear Storage Directories:** Export files must be written only to standard, authorized system folders (such as Downloads), preventing hidden directories.
 82. **Encrypt Cached Records:** Image files, thumbnails, and cache notes must use secure local encryption.
 83. **Explicit Data Share Consent:** The app must obtain explicit user consent before sending diagnostics or sync stats.
-84. **No Direct Interprocess Communication:** The CRM application blocks direct data sharing with other apps to protect patient privacy.
+84. **No Direct Interprocess Communication:** The CRM application must not share sensitive customer data without explicit user authorization; this protects customer privacy.
 85. **Lock Sandbox Folders:** Local data storage folders are private and inaccessible to other apps.
 86. **Protect Sync Channels:** All background updates use encrypted networks to prevent data intercepts.
 87. **Check File Types on Import:** Only standardized `.json` file formats are allowed during local imports; other file extensions are rejected.
@@ -593,11 +604,11 @@ These 100 Golden Rules form the core constitution of the AI Safety System, ensur
 96. **De-Identify Sync Logs:** Cloud sync histories are stripped of metadata, names, and contact details.
 97. **Wipe Scratchpad Memory on Minimize:** Temporary scratchpads and buffer lists are cleared immediately when the app is minimized.
 98. **Block Screen Recording in Vaults:** The app prevents screen captures and video recordings while viewing sensitive wellness records or backup menus.
-99. **Strict Adherence to Laws:** The data model and security controls comply with standard health privacy regulations.
+99. **Applicable Law and Play Requirements:** Verify applicable data-protection and Play requirements for sensitive CRM data; do not claim healthcare regulation compliance or certification without scope and evidence.
 100. **Maintain the Constitution:** All updates, integrations, and new features must align perfectly with this AI Safety Constitution.
 
 ---
 
 ## Conclusion
 
-By standardizing all safety procedures and enforcing these strict 100 Golden Safety Rules, LifeFresh QuickNote Pro ensures that AI assistance remains **predictable, secure, and helpful**. This structured foundation protects patient privacy, maintains database consistency, and empowers wellness mentors with an administrative assistant they can trust completely.
+By standardizing all safety procedures and enforcing these strict 100 Golden Safety Rules, LifeFresh QuickNote Pro ensures that AI assistance remains **predictable, secure, and helpful**. This structured foundation protects customer privacy, maintains database consistency, and supports business CRM users with an administrative assistant; it does not provide medical functionality.
