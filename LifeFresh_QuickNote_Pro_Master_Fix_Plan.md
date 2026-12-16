@@ -77,9 +77,9 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 
 ## 2. Non-negotiable agent rules
 
-- [ ] First read root `AGENTS.md`; communicate in Hinglish. NEVER merge any PR unless user explicitly says exact phrase `bhaiya ji pr merged karo` (case-insensitive per file). No equivalent phrase authorizes merge. This document quoting phrase is NOT approval.
+- [ ] First read root `AGENTS.md`; communicate in Hinglish. Error/bug-fix PRs have standing approval there to push, create and merge without another prompt; for all other PRs, NEVER merge unless the user explicitly says exact phrase `bhaiya ji pr merged karo` (case-insensitive). No equivalent phrase authorizes a non-error-fix merge; this document quoting the phrase is NOT approval.
 - [ ] Before executing: identify actual branch, `git status`, HEAD SHA, active worktree and local changes. Compare to requested base; if drift, update evidence and stop on conflicts. Never overwrite unrelated user work.
-- [ ] One batch/sub-batch at a time, separate branch/PR as appropriate. No automatic push, merge, deployment, credential rotation, Play Console submission or production rollout without explicit authorization. No real customer data in tests, screenshots or logs.
+- [ ] One batch/sub-batch at a time, separate branch/PR as appropriate. No automatic push/merge except the standing error-fix approval in root `AGENTS.md`; deployment, credential rotation, Play Console submission or production rollout still require separate explicit authorization. No real customer data in tests, screenshots or logs.
 - [ ] Preserve `namespace = "com.example"`, `applicationId = "com.lifefreshcrm.pro.inkgql"`, package identity, signing continuity, existing localization and feature contracts. Do not change namespace or add external Maven dependencies without explicit confirmation.
 - [ ] Never restore `fallbackToDestructiveMigration()` or clear user data to bypass migration failures. Do not fake test results or mark unchecked tasks completed. Keep migration history and existing tests.
 - [ ] Original exclusions [O4], [O12], [O24] are retained for **code changes** unless owner separately approves expanded scope. Verification is mandatory where relevant; see section 15. No changes to `google-services.json`, Firebase/OAuth SHA-1 configuration, logout/deletion backend/lifecycle redesign, Gradle wrapper, CI, `debug.keystore` or `GenerateRingtonesTask` without permission. If any exclusion blocks launch, document blocker and obtain approval or use safe supported workaround. New rules/backend reporting may need separate deployment approval.
@@ -652,7 +652,7 @@ All paths below relative to `TEST/` unless specified. Existing tests should be e
 - Backward compatibility / rollback and hotfix strategy:
 - Remaining checklist items and next batch:
 - User approval required:
-- PR status: NOT MERGED unless user explicitly authorized with required phrase.
+- PR status: report actual state/URL; error-fix PRs follow standing approval in root `AGENTS.md`, all other merges require the exact phrase above.
 ```
 
 ### Gate tracker (manual; do not tick from plan alone)
@@ -674,7 +674,7 @@ All paths below relative to `TEST/` unless specified. Existing tests should be e
 - [ ] Task is implemented in actual branch, reviewed and tested with evidence; all affected paths updated. Merely writing a plan or compiling code is not completion.
 - [ ] P0/P1 core flows and all applicable policy requirements PASS before production access. No unknown security/data loss blocker accepted as cosmetic.
 - [ ] Every deferral has reason, impact, owner approval, next milestone; every exclusion respected. If no compiler/environment, stop at verification gate and mark BLOCKED.
-- [ ] After access approval, revalidate final release, not just earlier test build. No public release or merge without required explicit user approval.
+- [ ] After access approval, revalidate final release, not just earlier test build. No public release or non-error-fix merge without required explicit user approval; error-fix merges follow the standing approval in root `AGENTS.md`.
 - [ ] Post-launch improvements delivered incrementally, no feature regression or destructive migration; documentation reflects real code and current policy.
 
 ## 17. Official policy and technical references

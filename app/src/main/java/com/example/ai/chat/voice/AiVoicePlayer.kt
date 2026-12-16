@@ -11,6 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
@@ -69,7 +70,7 @@ object AiVoicePlayer {
 
     /** In-flight device-TTS continuation; stop()/new-speech wake it. */
     @Volatile
-    private var deviceContinuation: CancellableContinuation<Unit>? = null
+    private var deviceContinuation: CancellableContinuation<Boolean>? = null
 
     /**
      * Natural voice is used when enabled in Settings and EITHER cloud key
@@ -299,7 +300,7 @@ object AiVoicePlayer {
         val c = deviceContinuation
         deviceContinuation = null
         if (c != null && c.isActive) {
-            try { c.resume(Unit) } catch (_: Exception) {}
+            try { c.resume(false) } catch (_: Exception) {}
         }
     }
 
@@ -319,10 +320,10 @@ object AiVoicePlayer {
         return started
     }
 
-    private suspend fun speakOnDeviceOnce(context: Context, text: String): Boolean =
-        suspendCancellableCoroutine { cont ->
+    private suspend fun speakOnDeviceOnce(context: Context, text: String): Boolean {
+        val started = AtomicBoolean(false)
+        val result = suspendCancellableCoroutine<Boolean> { cont ->
             deviceContinuation = cont
-            var started = false
             AiTts.speak(
                 context,
                 text,
@@ -330,17 +331,20 @@ object AiVoicePlayer {
                     if (deviceContinuation === cont) {
                         deviceContinuation = null
                         if (cont.isActive) {
-                            try { cont.resume(started) } catch (_: Exception) {}
+                            try { cont.resume(started.get()) } catch (_: Exception) {}
                         }
                     }
                 },
-                onStarted = { started = true }
+                onStarted = { if (deviceContinuation === cont) started.set(true) }
             )
             cont.invokeOnCancellation {
                 if (deviceContinuation === cont) deviceContinuation = null
                 AiTts.stop()
             }
         }
+        // Barge-in wakes with false; keep a start that the engine already reported.
+        return result || started.get()
+    }
 
     private suspend fun playFile(file: File): Unit = suspendCancellableCoroutine { cont ->
         playContinuation = cont

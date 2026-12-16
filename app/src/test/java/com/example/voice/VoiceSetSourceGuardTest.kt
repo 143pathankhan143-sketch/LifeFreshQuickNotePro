@@ -209,6 +209,47 @@ class VoiceSetSourceGuardTest {
     }
 
     @Test
+    fun deviceSpeechContinuationReportsWhetherAudioStarted() {
+        val player = read("app/src/main/java/com/example/ai/chat/voice/AiVoicePlayer.kt")
+        assertTrue(
+            "device TTS continuation must carry the Boolean start result",
+            Regex("""private\s+var\s+deviceContinuation\s*:\s*CancellableContinuation<Boolean>\?""")
+                .containsMatchIn(player)
+        )
+        val deviceWait = player.substringAfter("private suspend fun speakOnDeviceOnce")
+            .substringBefore("private suspend fun playFile")
+        assertTrue(
+            "device coroutine must return Boolean",
+            deviceWait.contains("suspendCancellableCoroutine<Boolean>")
+        )
+        assertTrue(
+            "start tracking must be safe across TTS and coroutine threads",
+            deviceWait.contains("AtomicBoolean(false)")
+        )
+        assertTrue("completion must report whether the engine started", deviceWait.contains("cont.resume(started.get())"))
+        assertTrue(
+            "a start must belong to the current wait",
+            deviceWait.contains("if (deviceContinuation === cont) started.set(true)")
+        )
+        assertTrue(
+            "barge-in must not lose a start already reported",
+            deviceWait.contains("return result || started.get()")
+        )
+        val wakeDevice = player.substringAfter("private fun wakeDevice()")
+            .substringBefore("private suspend fun speakOnDevice(")
+        assertTrue("barge-in must release with false when no start is known", wakeDevice.contains("c.resume(false)"))
+        assertFalse("barge-in must not resume a Boolean continuation with Unit", wakeDevice.contains("c.resume(Unit)"))
+        assertTrue(
+            "media playback continuation must remain Unit",
+            Regex("""private\s+var\s+playContinuation\s*:\s*CancellableContinuation<Unit>\?""")
+                .containsMatchIn(player)
+        )
+        val wakePlayback = player.substringAfter("private fun wakePlayback()")
+            .substringBefore("private fun wakeDevice()")
+        assertTrue("media playback wake must still resume Unit", wakePlayback.contains("c.resume(Unit)"))
+    }
+
+    @Test
     fun theDeviceEngineDefendsAgainstASilentEngine() {
         val tts = read("app/src/main/java/com/example/ai/chat/voice/AiTts.kt")
         // The exact bug: TextToSpeech.speak() returning ERROR without any
