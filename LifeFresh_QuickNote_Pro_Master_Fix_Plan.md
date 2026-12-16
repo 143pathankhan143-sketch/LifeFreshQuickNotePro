@@ -51,7 +51,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 | Android instrumented test files | 1 |
 | Markdown files | 80 |
 | Android namespace | `com.example` |
-| Application ID | `com.lifefreshcrm.pro.inkgql` |
+| Application ID | `com.lifefreshcrm.pro.inkgql This is the application ID but it needs to be renamed with this ID. com.lifefreshcrm.pro ` |
 | SDK | min 24, target 36, compile 36 minor 1 |
 | App version | versionCode 2; versionName 1.0.1 |
 | Build | AGP 9.1.1; Kotlin catalog 2.2.10; KSP 2.3.4; R8/minify & shrinkResources enabled for release |
