@@ -572,7 +572,8 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             }
         }
 
-        {
+        // A standalone lambda here is parsed as a trailing argument to the launcher call.
+        val onTap: () -> Unit = {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
@@ -580,6 +581,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             if (granted) voiceController.toggleMic()
             else voiceMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+        onTap
     } else null
 
     val allLeads by viewModel.allLeadsList.collectAsStateWithLifecycle()
