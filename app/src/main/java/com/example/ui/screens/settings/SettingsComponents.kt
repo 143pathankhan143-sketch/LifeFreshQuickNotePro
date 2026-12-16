@@ -400,8 +400,7 @@ fun AIAssistantConfigCard(
     val coroutineScope = rememberCoroutineScope()
     var customKey by remember { mutableStateOf(AIQuotaManager.getCustomGeminiKey(context) ?: "") }
     var keyVisible by remember { mutableStateOf(false) }
-    var remainingQuota by remember { mutableIntStateOf(AIQuotaManager.getRemainingQuota(context)) }
-    var isUnlimited by remember { mutableStateOf(AIQuotaManager.isUnlimited(context)) }
+    var hasByokKey by remember { mutableStateOf(AIQuotaManager.hasChatProviderKey(context)) }
     var isTestingKey by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isSuccessStatus by remember { mutableStateOf(true) }
@@ -460,21 +459,18 @@ fun AIAssistantConfigCard(
                 }
             }
 
-            // Quota Badge
+            // BYOK access badge
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = if (isUnlimited) {
+                color = if (hasByokKey) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                } else if (remainingQuota > 5) {
-                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
                 } else {
-                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
                 },
                 border = BorderStroke(
                     1.dp,
-                    if (isUnlimited) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                    else if (remainingQuota > 5) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    else MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                    if (hasByokKey) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -484,24 +480,21 @@ fun AIAssistantConfigCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Icon(
-                        imageVector = if (isUnlimited) Icons.Default.CheckCircle else Icons.Default.Speed,
+                        imageVector = if (hasByokKey) Icons.Default.CheckCircle else Icons.Default.Speed,
                         contentDescription = null,
-                        tint = if (isUnlimited) MaterialTheme.colorScheme.primary
-                        else if (remainingQuota > 5) MaterialTheme.colorScheme.onSecondaryContainer
-                        else MaterialTheme.colorScheme.error,
+                        tint = if (hasByokKey) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (isUnlimited) {
-                            "Unlimited AI Queries Active (BYOK Key)"
-                        } else {
-                            "Free Daily AI Queries: $remainingQuota / ${AIQuotaManager.MAX_DAILY_FREE_QUOTA} remaining"
-                        },
+                        text = stringResource(
+                            if (hasByokKey) R.string.settings_ai_byok_ready
+                            else R.string.settings_ai_byok_required
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isUnlimited) MaterialTheme.colorScheme.primary
-                        else if (remainingQuota > 5) MaterialTheme.colorScheme.onSecondaryContainer
-                        else MaterialTheme.colorScheme.error
+                        color = if (hasByokKey) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
@@ -541,9 +534,8 @@ fun AIAssistantConfigCard(
                         val trimmed = customKey.trim()
                         if (trimmed.isNotBlank()) {
                             AIQuotaManager.saveCustomGeminiKey(context, trimmed)
-                            isUnlimited = true
-                            remainingQuota = AIQuotaManager.getRemainingQuota(context)
-                            statusMessage = "Custom Gemini API key saved! Unlimited queries enabled."
+                            hasByokKey = AIQuotaManager.hasChatProviderKey(context)
+                            statusMessage = context.getString(R.string.settings_key_saved, "Gemini")
                             isSuccessStatus = true
                         } else {
                             statusMessage = "Please paste a valid key first."
@@ -620,9 +612,8 @@ fun AIAssistantConfigCard(
                     onClick = {
                         customKey = ""
                         AIQuotaManager.saveCustomGeminiKey(context, null)
-                        isUnlimited = false
-                        remainingQuota = AIQuotaManager.getRemainingQuota(context)
-                        statusMessage = "Key cleared. Switched back to free daily quota."
+                        hasByokKey = AIQuotaManager.hasChatProviderKey(context)
+                        statusMessage = context.getString(R.string.settings_key_cleared, "Gemini")
                         isSuccessStatus = true
                     },
                     shape = RoundedCornerShape(10.dp),
@@ -732,9 +723,8 @@ fun AIAssistantConfigCard(
                         val trimmed = groqKey.trim()
                         if (trimmed.isNotBlank()) {
                             AIQuotaManager.saveCustomGroqKey(context, trimmed)
-                            isUnlimited = AIQuotaManager.isUnlimited(context)
-                            remainingQuota = AIQuotaManager.getRemainingQuota(context)
-                            groqStatusMessage = "Groq API key saved! Fast fallback replies enabled."
+                            hasByokKey = AIQuotaManager.hasChatProviderKey(context)
+                            groqStatusMessage = context.getString(R.string.settings_key_saved, "Groq")
                             isGroqSuccessStatus = true
                         } else {
                             groqStatusMessage = "Please paste a valid key first."
@@ -811,9 +801,8 @@ fun AIAssistantConfigCard(
                     onClick = {
                         groqKey = ""
                         AIQuotaManager.saveCustomGroqKey(context, null)
-                        isUnlimited = AIQuotaManager.isUnlimited(context)
-                        remainingQuota = AIQuotaManager.getRemainingQuota(context)
-                        groqStatusMessage = "Groq key cleared."
+                        hasByokKey = AIQuotaManager.hasChatProviderKey(context)
+                        groqStatusMessage = context.getString(R.string.settings_key_cleared, "Groq")
                         isGroqSuccessStatus = true
                     },
                     shape = RoundedCornerShape(10.dp),
