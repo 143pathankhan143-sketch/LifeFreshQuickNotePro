@@ -97,13 +97,32 @@ import com.example.config.ReleaseFeatureFlags
 @Composable
 fun AIScreen(
     viewModel: CRMViewModel? = null,
-    chatViewModel: AIChatViewModel = viewModel(),
+    chatViewModel: AIChatViewModel? = null,
     onExit: () -> Unit = {},
     onAddLeadTrigger: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
+    AIScreenContent(
+        viewModel = viewModel,
+        chatViewModel = chatViewModel ?: viewModel(),
+        onExit = onExit,
+        onAddLeadTrigger = onAddLeadTrigger,
+        onNavigateToSettings = onNavigateToSettings,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun AIScreenContent(
+    viewModel: CRMViewModel?,
+    chatViewModel: AIChatViewModel,
+    onExit: () -> Unit,
+    onAddLeadTrigger: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    modifier: Modifier
+) {
     LaunchedEffect(viewModel) {
         chatViewModel.attachCrmViewModel(viewModel)
     }

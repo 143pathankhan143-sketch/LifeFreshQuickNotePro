@@ -24,12 +24,15 @@ import java.util.concurrent.TimeUnit
  * (com.example.ai.chat.provider), NOT through this class.
  */
 class AIServiceRepository(
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val okHttpClient: OkHttpClient? = null
 ) {
+    private val client by lazy {
+        okHttpClient ?: OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun isNetworkAvailable(context: Context): Boolean {
         if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return false
@@ -54,7 +57,7 @@ class AIServiceRepository(
         try {
             val probeUrl = "https://generativelanguage.googleapis.com/v1beta/models?key=$trimmed"
             val probeRequest = Request.Builder().url(probeUrl).get().build()
-            okHttpClient.newCall(probeRequest).execute().use { response ->
+            client.newCall(probeRequest).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 val code = response.code
 
@@ -135,7 +138,7 @@ class AIServiceRepository(
                 .get()
                 .build()
 
-            okHttpClient.newCall(probeRequest).execute().use { response ->
+            client.newCall(probeRequest).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 val code = response.code
 
@@ -219,7 +222,7 @@ class AIServiceRepository(
                 .get()
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 val code = response.code
 
@@ -277,7 +280,7 @@ class AIServiceRepository(
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val code = response.code
                 response.body?.close()
 
@@ -328,7 +331,7 @@ class AIServiceRepository(
             .post(requestBody)
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        client.newCall(request).execute().use { response ->
             val bodyString = response.body?.string().orEmpty()
             val code = response.code
 
@@ -381,7 +384,7 @@ class AIServiceRepository(
             .post(requestBody)
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        client.newCall(request).execute().use { response ->
             val bodyString = response.body?.string().orEmpty()
             val code = response.code
 
@@ -439,7 +442,7 @@ class AIServiceRepository(
                 .build()
 
             try {
-                okHttpClient.newCall(request).execute().use { response ->
+                client.newCall(request).execute().use { response ->
                     val bodyString = response.body?.string().orEmpty()
                     val code = response.code
 

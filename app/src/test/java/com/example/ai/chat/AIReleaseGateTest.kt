@@ -30,7 +30,17 @@ import com.example.data.repository.AIServiceRepository
 import com.example.data.security.AIQuotaManager
 import com.example.data.security.ByokCredentialStore
 import com.example.data.security.TestCredentialCipher
+import com.example.voice.VocalDestination
+import com.example.voice.VoiceCapabilities
+import com.example.voice.VoiceNavigator
+import com.example.voice.VoiceTextDefaults
+import com.example.voice.android.VoiceAppController
+import com.example.voice.android.VoiceEffectHandler
 import com.example.voice.android.VoiceHandoff
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -235,6 +245,66 @@ class AIReleaseGateTest {
     }
 
     @Test
+    fun disabledVoiceRoutesAndDirectControllerCannotStartOrDispatch() {
+        assertNull(VoiceNavigator.routeFor(VocalDestination.AI_CHAT))
+        assertNull(VoiceNavigator.routeFor(VocalDestination.AI_HISTORY))
+        assertEquals("dashboard", VoiceNavigator.routeFor(VocalDestination.DASHBOARD))
+        assertEquals("leads", VoiceNavigator.routeFor(VocalDestination.LEADS))
+        assertEquals("reports", VoiceNavigator.routeFor(VocalDestination.REPORTS))
+        assertEquals("settings", VoiceNavigator.routeFor(VocalDestination.SETTINGS))
+        assertTrue(VoiceCapabilities.CURRENT.isEmpty())
+
+        var callbacks = 0
+        var knownVoiceReads = 0
+        val handler = object : VoiceEffectHandler {
+            override fun navigate(destination: VocalDestination) { callbacks++ }
+            override fun back() { callbacks++ }
+            override fun askAI(prompt: String) { callbacks++ }
+            override fun showConfirmCard(prompt: String?) { callbacks++ }
+            override fun navAnnouncement(destination: VocalDestination): String? { callbacks++; return null }
+            override fun onSessionChanged(active: Boolean) { callbacks++ }
+            override fun onListeningChanged(listening: Boolean) { callbacks++ }
+            override fun onSpeakingChanged(speaking: Boolean) { callbacks++ }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = VoiceAppController(
+                context = context,
+                texts = VoiceTextDefaults.hinglish(),
+                handler = handler,
+                scope = scope,
+                knownVoices = { knownVoiceReads++; emptySet() }
+            )
+            assertFalse(controller.isSessionActive)
+            assertFalse(controller.isListening)
+            controller.startSession()
+            controller.toggleMic()
+            controller.cancelSession()
+            controller.abandonSilently()
+            controller.onExecutionFinished()
+            controller.stopSpeaking()
+            controller.shutdown()
+            assertEquals(0, callbacks)
+            assertEquals(0, knownVoiceReads)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun disabledDefaultRouterAndDirectChatRepositoryStayInactive() = runBlocking {
+        val result = AIProviderRouter().routeChat(emptyList(), "synthetic")
+        assertTrue(result is AIProviderResult.Failure)
+        assertEquals(ReleaseFeatureFlags.AI_DISABLED_MESSAGE, (result as AIProviderResult.Failure).errorMessage)
+        assertFalse(result.isRetryable)
+        val repository = DefaultAIChatRepository()
+        repository.sendMessage("synthetic")
+        repository.retry()
+        repository.restoreMessages(listOf(ChatMessage(role = ChatRole.USER, content = "synthetic")))
+        assertEquals(ChatUiState(), repository.uiState.value)
+    }
+
+    @Test
     fun storedChatRemainsInRoomWithoutActivatingAi() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries().build()
@@ -252,6 +322,24 @@ class AIReleaseGateTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun aiScreenAndGlobalVoiceAreNotInitializedInDisabledBuilds() {
+        val main = read("app/src/main/java/com/example/MainActivity.kt")
+        val voice = main.substringAfter("val onVoiceMicTap:").substringBefore("val allLeads")
+        assertTrue(voice.contains("= if (ReleaseFeatureFlags.AI_FEATURES_ENABLED)"))
+        assertTrue(voice.contains("} else null"))
+        assertTrue(voice.indexOf("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED)") < voice.indexOf("VoiceAppController("))
+        assertTrue(voice.indexOf("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED)") < voice.indexOf("rememberLauncherForActivityResult"))
+        assertTrue(voice.indexOf("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED)") < voice.indexOf("lifecycle.addObserver"))
+        val screen = read("app/src/main/java/com/example/ui/screens/AIScreen.kt").substringBefore("private fun AIScreenContent")
+        assertFalse(screen.contains("chatViewModel: AIChatViewModel = viewModel()"))
+        assertTrue(screen.indexOf("if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return") < screen.indexOf("chatViewModel ?: viewModel()"))
+        val mic = read("app/src/main/java/com/example/voice/android/VoiceMicUi.kt")
+        assertEquals(2, Regex("if \\(!ReleaseFeatureFlags\\.AI_FEATURES_ENABLED\\) return").findAll(mic).count())
+        val crm = read("app/src/main/java/com/example/ui/viewmodel/CRMViewModel.kt")
+        assertTrue(crm.contains("val aiChatRepository by lazy"))
     }
 
     @Test

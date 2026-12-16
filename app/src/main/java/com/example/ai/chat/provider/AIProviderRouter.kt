@@ -28,11 +28,9 @@ import kotlinx.coroutines.delay
  * partial text.
  */
 class AIProviderRouter(
-    private val providers: List<AIProvider> = listOf(
-        GeminiProvider(),
-        OpenRouterProvider(),
-        GroqProvider()
-    ),
+    private val providers: List<AIProvider> = if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+        listOf(GeminiProvider(), OpenRouterProvider(), GroqProvider())
+    } else emptyList(),
 
     /**
      * Pause before the single automatic retry pass. Short enough that a

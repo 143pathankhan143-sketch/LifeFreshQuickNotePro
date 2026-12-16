@@ -459,120 +459,120 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     var voiceSessionOn by remember { mutableStateOf(false) }
     var voiceConfirmPrompt by remember { mutableStateOf<String?>(null) }
 
-    // Composables cannot see Activity members (applicationContext/lifecycleScope);
-    // use the Compose-friendly equivalents already used elsewhere in this screen.
-    val voiceScope = rememberCoroutineScope()
-    val voiceLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
-
-    val voiceTexts = remember { AndroidVoiceTexts(context.applicationContext) { voiceLanguage.code } }
-    val voiceHandler = remember {
-        object : VoiceEffectHandler {
-            override fun navigate(destination: VocalDestination) {
-                if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
-                navController.navigate(VoiceNavigator.routeFor(destination)) {
-                    popUpTo(navController.graph.findStartDestination().id) {
-                        saveState = true
+    // This is a compile-time branch: disabled builds must not even register a
+    // microphone permission launcher, lifecycle observer or voice controller.
+    val onVoiceMicTap: (() -> Unit)? = if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+        val voiceScope = rememberCoroutineScope()
+        val voiceLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+        val voiceTexts = remember { AndroidVoiceTexts(context.applicationContext) { voiceLanguage.code } }
+        val voiceHandler = remember {
+            object : VoiceEffectHandler {
+                override fun navigate(destination: VocalDestination) {
+                    if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
+                    val route = VoiceNavigator.routeFor(destination) ?: return
+                    navController.navigate(route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
                     }
-                    launchSingleTop = true
-                    restoreState = true
+                }
+
+                override fun back() {
+                    navController.popBackStack()
+                }
+
+                override fun askAI(prompt: String) {
+                    if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
+                    VoiceHandoff.post(prompt)
+                    navController.navigate(VoiceNavigator.ROUTE_AI) { launchSingleTop = true }
+                }
+
+                override fun showConfirmCard(prompt: String?) {
+                    voiceConfirmPrompt = prompt
+                }
+
+                override fun navAnnouncement(destination: VocalDestination): String? {
+                    if (!VoiceNavigator.announcesCounts(destination)) return null
+                    val activeLeads = viewModel.allLeadsList.value.filter { !it.archived && !it.isDraft }
+                    val pending = activeLeads.count { it.status.equals("Pending", ignoreCase = true) }
+                    return voiceTexts.get(
+                        VoiceTextKeys.NAV_DONE,
+                        voiceTexts.destinationName(destination)
+                    ) + " " + voiceTexts.get(VoiceTextKeys.NAV_COUNTS, pending, activeLeads.size)
+                }
+
+                override fun onSessionChanged(active: Boolean) {
+                    voiceSessionOn = active
+                    if (!active) voiceConfirmPrompt = null
+                }
+
+                override fun onListeningChanged(listening: Boolean) {
+                    voiceListening = listening
+                }
+
+                override fun onSpeakingChanged(speaking: Boolean) {
+                    // The mic button shows listening state only; speaking state is
+                    // reported by AiVoicePlayer itself.
                 }
             }
+        }
 
-            override fun back() {
-                navController.popBackStack()
+        val voiceController = remember {
+            VoiceAppController(
+                context = context.applicationContext,
+                texts = voiceTexts,
+                handler = voiceHandler,
+                scope = voiceScope,
+                // Voice selection is implemented (M5-lite), so "male awaz lagao"
+                // really switches the voice. The rest of M5 stays off.
+                enabled = VoiceCapabilities.CURRENT,
+                // Without this the parser could not recognise a voice name, so
+                // "Kore awaz lagao" only ever opened the picker (bug fix).
+                knownVoices = { GeminiTtsClient.VOICES.toSet() }
+            )
+        }
+
+        DisposableEffect(voiceController) {
+            onDispose { voiceController.shutdown() }
+        }
+
+        // Privacy + battery: a microphone must never stay open behind another app
+        // or with the screen off. ON_STOP = home / recents / screen locked.
+        val voiceLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        DisposableEffect(voiceLifecycleOwner, voiceController) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                    voiceController.abandonSilently()
+                }
             }
+            voiceLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { voiceLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
 
-            override fun askAI(prompt: String) {
-                if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
-                VoiceHandoff.post(prompt)
-                navController.navigate(VoiceNavigator.ROUTE_AI) { launchSingleTop = true }
-            }
+        // The chat screen has its own mic and Bolo mode, and sub-screens/dialogs
+        // should never sit under an open voice session.
+        LaunchedEffect(isMainTab, activeTab, voiceController) {
+            if (!isMainTab || activeTab == "ai") voiceController.cancelSession()
+        }
 
-            override fun showConfirmCard(prompt: String?) {
-                voiceConfirmPrompt = prompt
-            }
-
-            override fun navAnnouncement(destination: VocalDestination): String? {
-                if (!VoiceNavigator.announcesCounts(destination)) return null
-                val activeLeads = viewModel.allLeadsList.value.filter { !it.archived && !it.isDraft }
-                val pending = activeLeads.count { it.status.equals("Pending", ignoreCase = true) }
-                return voiceTexts.get(
-                    VoiceTextKeys.NAV_DONE,
-                    voiceTexts.destinationName(destination)
-                ) + " " + voiceTexts.get(VoiceTextKeys.NAV_COUNTS, pending, activeLeads.size)
-            }
-
-            override fun onSessionChanged(active: Boolean) {
-                voiceSessionOn = active
-                if (!active) voiceConfirmPrompt = null
-            }
-
-            override fun onListeningChanged(listening: Boolean) {
-                voiceListening = listening
-            }
-
-            override fun onSpeakingChanged(speaking: Boolean) {
-                // The mic button shows listening state only; speaking state is
-                // reported by AiVoicePlayer itself.
+        val voiceMicPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@rememberLauncherForActivityResult
+            if (granted) {
+                voiceController.toggleMic()
+            } else {
+                Toast.makeText(
+                    context,
+                    "Mic permission chahiye - Settings me 'Record audio' allow karo.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
-    }
 
-    val voiceController = remember {
-        VoiceAppController(
-            context = context.applicationContext,
-            texts = voiceTexts,
-            handler = voiceHandler,
-            scope = voiceScope,
-            // Voice selection is implemented (M5-lite), so "male awaz lagao"
-            // really switches the voice. The rest of M5 stays off.
-            enabled = VoiceCapabilities.CURRENT,
-            // Without this the parser could not recognise a voice name, so
-            // "Kore awaz lagao" only ever opened the picker (bug fix).
-            knownVoices = { GeminiTtsClient.VOICES.toSet() }
-        )
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { voiceController.shutdown() }
-    }
-
-    // Privacy + battery: a microphone must never stay open behind another app
-    // or with the screen off. ON_STOP = home / recents / screen locked.
-    val voiceLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(voiceLifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                voiceController.abandonSilently()
-            }
-        }
-        voiceLifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { voiceLifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // The chat screen has its own mic and Bolo mode, and sub-screens/dialogs
-    // should never sit under an open voice session.
-    LaunchedEffect(isMainTab, activeTab) {
-        if (!isMainTab || activeTab == "ai") voiceController.cancelSession()
-    }
-
-    val voiceMicPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@rememberLauncherForActivityResult
-        if (granted) {
-            voiceController.toggleMic()
-        } else {
-            Toast.makeText(
-                context,
-                "Mic permission chahiye - Settings me 'Record audio' allow karo.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    val onVoiceMicTap: () -> Unit = {
-        if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+        {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
@@ -580,7 +580,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             if (granted) voiceController.toggleMic()
             else voiceMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
-    }
+    } else null
 
     val allLeads by viewModel.allLeadsList.collectAsStateWithLifecycle()
 
@@ -748,7 +748,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                     VoiceMicButton(
                         listening = voiceListening,
                         sessionActive = voiceSessionOn,
-                        onTap = onVoiceMicTap
+                        onTap = { onVoiceMicTap?.invoke() }
                     )
                 }
             }

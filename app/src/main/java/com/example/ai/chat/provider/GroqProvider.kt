@@ -24,13 +24,17 @@ import java.util.concurrent.TimeUnit
 
 class GroqProvider(
     private val apiKeyProvider: () -> String = { AIConfig.groqApiKey },
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build(),
-    private val modelName: String = AIConfig.GROQ_TEXT_MODELS.first()
+    private val client: OkHttpClient? = null,
+    private val modelName: String? = null
 ) : AIProvider {
+    private val httpClient by lazy {
+        client ?: OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     override val name: String = "Groq"
     override val isConfigured: Boolean
         get() = ReleaseFeatureFlags.AI_FEATURES_ENABLED && apiKeyProvider().isNotBlank()
@@ -69,7 +73,10 @@ class GroqProvider(
             // the current production list. Single source of truth:
             // AIConfig.GROQ_TEXT_MODELS (never add deprecated/preview models).
             val models = AIConfig.GROQ_TEXT_MODELS
-                .let { if (it.contains(modelName)) it else listOf(modelName) + it }
+                .let { configured ->
+                    val preferred = modelName ?: configured.first()
+                    if (configured.contains(preferred)) configured else listOf(preferred) + configured
+                }
                 .distinct()
 
             var lastFailure: AIProviderResult.Failure? = null
@@ -107,7 +114,7 @@ class GroqProvider(
                         .post(requestJson.toString().toRequestBody(mediaType))
                         .build()
 
-                    val attempt: ModelAttempt = client.newCall(request).execute().use { response ->
+                    val attempt: ModelAttempt = httpClient.newCall(request).execute().use { response ->
                         val code = response.code
 
                         if (response.isSuccessful) {

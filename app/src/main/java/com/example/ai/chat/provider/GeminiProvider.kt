@@ -25,13 +25,17 @@ import java.util.concurrent.TimeUnit
 
 class GeminiProvider(
     private val apiKeyProvider: () -> String = { AIConfig.geminiApiKey },
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build(),
-    private val modelName: String = AIConfig.GEMINI_TEXT_MODELS.first()
+    private val client: OkHttpClient? = null,
+    private val modelName: String? = null
 ) : AIProvider {
+
+    private val httpClient by lazy {
+        client ?: OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     override val name: String = "Gemini"
 
@@ -75,7 +79,10 @@ class GeminiProvider(
             val requestBody = requestJson.toString().toRequestBody(mediaType)
 
             val models = AIConfig.GEMINI_TEXT_MODELS
-                .let { if (it.contains(modelName)) it else listOf(modelName) + it }
+                .let { configured ->
+                    val preferred = modelName ?: configured.first()
+                    if (configured.contains(preferred)) configured else listOf(preferred) + configured
+                }
                 .distinct()
 
             var lastFailure: AIProviderResult.Failure? = null
@@ -97,7 +104,7 @@ class GeminiProvider(
                         .post(requestBody)
                         .build()
 
-                    val attempt: ModelAttempt = client.newCall(request).execute().use { response ->
+                    val attempt: ModelAttempt = httpClient.newCall(request).execute().use { response ->
                         val code = response.code
 
                         if (response.isSuccessful) {

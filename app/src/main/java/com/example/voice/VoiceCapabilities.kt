@@ -1,5 +1,7 @@
 package com.example.voice
 
+import com.example.config.ReleaseFeatureFlags
+
 /**
  * An app-level capability the voice layer can actually perform today.
  *
@@ -75,10 +77,12 @@ object VoiceCapabilities {
     /**
      * What ships right now: the M2 foundation plus voice selection, whose
      * executor is already implemented (M5-lite). Answered "male awaz lagao" /
-     * "mahila awaz lagao" changes the voice immediately. Everything else in M5
-     * stays off until its executor exists.
+     * "mahila awaz lagao" changes the voice immediately when AI is enabled.
+     * Disabled releases expose no voice capability; the milestones stay intact
+     * for future readiness.
      */
-    val CURRENT: Set<VoiceCapability> = M2 + VoiceCapability.SET_VOICE
+    val CURRENT: Set<VoiceCapability> =
+        if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) M2 + VoiceCapability.SET_VOICE else emptySet()
 
     /** Everything. */
     val ALL: Set<VoiceCapability> = M5

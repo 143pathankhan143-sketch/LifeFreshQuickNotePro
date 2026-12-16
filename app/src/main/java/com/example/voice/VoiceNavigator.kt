@@ -1,12 +1,10 @@
 package com.example.voice
 
+import com.example.config.ReleaseFeatureFlags
+
 /**
- * Maps a [VocalDestination] to a NavHost route.
- *
- * The routes are the ones MainActivity already registers
- * (dashboard / leads / ai / reports / settings). AI history lives INSIDE the
- * AI tab, so [VocalDestination.AI_HISTORY] opens the same route and the host
- * asks the chat screen to show its history panel.
+ * Maps a [VocalDestination] to a NavHost route, or null for a disabled AI
+ * destination. AI history lives inside the AI tab when that tab is enabled.
  */
 object VoiceNavigator {
 
@@ -16,11 +14,11 @@ object VoiceNavigator {
     const val ROUTE_REPORTS = "reports"
     const val ROUTE_SETTINGS = "settings"
 
-    fun routeFor(destination: VocalDestination): String = when (destination) {
+    fun routeFor(destination: VocalDestination): String? = when (destination) {
         VocalDestination.DASHBOARD -> ROUTE_DASHBOARD
         VocalDestination.LEADS -> ROUTE_LEADS
-        VocalDestination.AI_CHAT -> ROUTE_AI
-        VocalDestination.AI_HISTORY -> ROUTE_AI
+        VocalDestination.AI_CHAT, VocalDestination.AI_HISTORY ->
+            if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) ROUTE_AI else null
         VocalDestination.REPORTS -> ROUTE_REPORTS
         VocalDestination.SETTINGS -> ROUTE_SETTINGS
     }

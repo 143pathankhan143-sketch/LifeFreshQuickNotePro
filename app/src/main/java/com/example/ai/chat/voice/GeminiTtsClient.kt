@@ -75,11 +75,13 @@ object GeminiTtsClient {
     fun isOfferedVoice(name: String): Boolean =
         VOICES.any { it.equals(name.trim(), ignoreCase = true) }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun isConfigured(): Boolean = ReleaseFeatureFlags.AI_FEATURES_ENABLED && AIConfig.geminiApiKey.isNotBlank()
 
