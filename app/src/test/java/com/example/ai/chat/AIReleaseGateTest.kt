@@ -350,14 +350,22 @@ class AIReleaseGateTest {
     @Test
     fun navigationSettingsManifestAndRoomPreserveCrmWithoutAiEntrypoints() {
         val main = read("app/src/main/java/com/example/MainActivity.kt")
-        assertTrue(main.contains("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {\n                        NavigationBarItem"))
+        for (tab in listOf("dashboard", "leads", "reports", "settings")) {
+            assertTrue(main.contains("testTag(\"nav_item_$tab\")"))
+        }
+        assertEquals(4, Regex("NavigationBarItem\\(").findAll(main).count())
+        assertFalse(main.contains("testTag(\"nav_item_ai\")"))
+        assertFalse(main.contains("R.string.nav_ai"))
         assertTrue(main.contains("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {\n                    composable(\"ai\")"))
         assertTrue(main.contains("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED && isMainTab && activeTab != \"ai\")"))
         assertTrue(main.contains("if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@"))
         val settings = read("app/src/main/java/com/example/ui/screens/SettingsTab.kt")
-        assertTrue(settings.contains("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED)"))
-        assertTrue(settings.contains("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {\n                        Card("))
-        assertTrue(settings.contains("onClick = { activeSubScreen = \"api_keys\" }"))
+        for (menu in listOf("my_profile", "app_language", "alarm_settings", "cloud_backup", "account_data")) {
+            assertTrue(settings.contains("testTag = \"menu_$menu\""))
+        }
+        assertFalse(settings.contains("testTag = \"menu_ai_api_keys\""))
+        assertFalse(settings.contains("R.string.settings_ai_api_keys_title"))
+        assertFalse(settings.contains("onClick = { activeSubScreen = \"api_keys\" }"))
         assertTrue(settings.contains("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) SettingsApiKeysScreen"))
         val profile = read("app/src/main/java/com/example/ui/screens/settings/SettingsProfileScreen.kt")
         assertTrue(profile.contains("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) AIAssistantConfigCard"))

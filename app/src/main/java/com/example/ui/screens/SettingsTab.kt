@@ -488,26 +488,7 @@ fun SettingsTab(
                         )
                     }
 
-                    // AI API Keys (BYOK: Gemini / Groq / OpenRouter / Tavily + Agent Mode)
-                    if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            SettingsMenuItem(
-                                icon = Icons.Default.AutoAwesome,
-                                title = stringResource(R.string.settings_ai_api_keys_title),
-                                subtitle = stringResource(R.string.settings_api_keys_sub),
-                                onClick = { activeSubScreen = "api_keys" },
-                                testTag = "menu_ai_api_keys"
-                            )
-                        }
-                    }
+                    // AI API keys are intentionally not offered in the CRM settings menu.
 
                     // Account & Data
                     Card(
