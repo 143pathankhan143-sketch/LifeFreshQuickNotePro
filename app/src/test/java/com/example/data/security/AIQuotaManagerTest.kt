@@ -22,7 +22,10 @@ class AIQuotaManagerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        // Clear prefs before each test
+        AIQuotaManager.saveCustomGeminiKey(context, null)
+        AIQuotaManager.saveCustomGroqKey(context, null)
+        AIQuotaManager.saveCustomOpenRouterKey(context, null)
+        AIQuotaManager.saveCustomTavilyKey(context, null)
         context.getSharedPreferences("daily_ai_usage_prefs", Context.MODE_PRIVATE)
             .edit()
             .clear()
@@ -30,52 +33,54 @@ class AIQuotaManagerTest {
     }
 
     @Test
-    fun `initial state has full 20 free daily quota`() {
-        assertEquals(20, AIQuotaManager.getRemainingQuota(context))
-        assertTrue(AIQuotaManager.canExecuteAI(context))
+    fun `no developer quota or provider access without a BYOK chat key`() {
+        assertFalse(AIQuotaManager.canExecuteAI(context))
+        assertFalse(AIQuotaManager.hasChatProviderKey(context))
         assertFalse(AIQuotaManager.isUnlimited(context))
         assertNull(AIQuotaManager.getCustomGeminiKey(context))
     }
 
     @Test
-    fun `incrementUsage decreases remaining quota correctly`() {
+    fun `legacy usage counter never grants developer access`() {
         assertEquals(20, AIQuotaManager.getRemainingQuota(context))
-
+        assertFalse(AIQuotaManager.canExecuteAI(context))
         AIQuotaManager.incrementUsage(context)
         assertEquals(19, AIQuotaManager.getRemainingQuota(context))
-        assertTrue(AIQuotaManager.canExecuteAI(context))
-
-        repeat(18) {
-            AIQuotaManager.incrementUsage(context)
-        }
-        assertEquals(1, AIQuotaManager.getRemainingQuota(context))
-        assertTrue(AIQuotaManager.canExecuteAI(context))
-
-        AIQuotaManager.incrementUsage(context)
-        assertEquals(0, AIQuotaManager.getRemainingQuota(context))
         assertFalse(AIQuotaManager.canExecuteAI(context))
     }
 
     @Test
-    fun `custom BYOK Gemini key enables unlimited queries even when quota is exhausted`() {
-        // Exhaust quota
-        repeat(20) {
-            AIQuotaManager.incrementUsage(context)
-        }
+    fun `custom BYOK Gemini key enables AI without a developer quota`() {
+        repeat(20) { AIQuotaManager.incrementUsage(context) }
         assertFalse(AIQuotaManager.canExecuteAI(context))
-        assertEquals(0, AIQuotaManager.getRemainingQuota(context))
-
-        // Set custom BYOK key
-        AIQuotaManager.saveCustomGeminiKey(context, "AIzaSyTestKey123456789")
+        AIQuotaManager.saveCustomGeminiKey(context, "synthetic-gemini")
+        assertTrue(AIQuotaManager.hasChatProviderKey(context))
         assertTrue(AIQuotaManager.isUnlimited(context))
-        assertEquals("AIzaSyTestKey123456789", AIQuotaManager.getCustomGeminiKey(context))
+        assertEquals("synthetic-gemini", AIQuotaManager.getCustomGeminiKey(context))
         assertTrue(AIQuotaManager.canExecuteAI(context))
 
-        // Clear custom key -> returns to limited mode
         AIQuotaManager.saveCustomGeminiKey(context, null)
+        assertFalse(AIQuotaManager.hasChatProviderKey(context))
         assertFalse(AIQuotaManager.isUnlimited(context))
         assertNull(AIQuotaManager.getCustomGeminiKey(context))
         assertFalse(AIQuotaManager.canExecuteAI(context))
+    }
+
+    @Test
+    fun `Groq and OpenRouter each enable AI but Tavily alone does not`() {
+        AIQuotaManager.saveCustomTavilyKey(context, "synthetic-tavily")
+        assertFalse(AIQuotaManager.hasChatProviderKey(context))
+        assertFalse(AIQuotaManager.canExecuteAI(context))
+
+        AIQuotaManager.saveCustomOpenRouterKey(context, "synthetic-openrouter")
+        assertTrue(AIQuotaManager.hasChatProviderKey(context))
+        assertTrue(AIQuotaManager.canExecuteAI(context))
+        AIQuotaManager.saveCustomOpenRouterKey(context, null)
+        assertFalse(AIQuotaManager.canExecuteAI(context))
+
+        AIQuotaManager.saveCustomGroqKey(context, "synthetic-groq")
+        assertTrue(AIQuotaManager.hasChatProviderKey(context))
+        assertTrue(AIQuotaManager.canExecuteAI(context))
     }
 
     @Test

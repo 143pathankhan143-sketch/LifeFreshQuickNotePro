@@ -95,15 +95,14 @@ fun SettingsApiKeysScreen(
     }
     val coroutineScope = rememberCoroutineScope()
 
-    // Quota badge
-    var isUnlimited by remember { mutableStateOf(AIQuotaManager.isUnlimited(context)) }
-    var remainingQuota by remember { mutableStateOf(AIQuotaManager.getRemainingQuota(context)) }
+    // BYOK access badge; the app does not provide a developer-paid quota.
+    var hasByokKey by remember { mutableStateOf(AIQuotaManager.hasChatProviderKey(context)) }
 
     // Agent Mode
     var agentMode by remember { mutableStateOf(AIQuotaManager.isAgentModeEnabled(context)) }
     var showAgentModeConfirm by remember { mutableStateOf(false) }
 
-    // AI Voice - natural cloud voice (Gemini free tier) + voice picker
+    // AI Voice - natural cloud voice using a saved BYOK key + voice picker
     var naturalTts by remember { mutableStateOf(AIQuotaManager.isNaturalTtsEnabled(context)) }
     // Normalised on load: an install that had picked one of the removed
     // voices (Charon, "auto", ...) shows the female voice instead of a blank.
@@ -138,9 +137,8 @@ fun SettingsApiKeysScreen(
     var tavilyStatus by remember { mutableStateOf<String?>(null) }
     var tavilyStatusOk by remember { mutableStateOf(true) }
 
-    fun refreshQuota() {
-        isUnlimited = AIQuotaManager.isUnlimited(context)
-        remainingQuota = AIQuotaManager.getRemainingQuota(context)
+    fun refreshByokStatus() {
+        hasByokKey = AIQuotaManager.hasChatProviderKey(context)
     }
 
     Column(
@@ -171,11 +169,11 @@ fun SettingsApiKeysScreen(
             )
         }
 
-        // Quota badge
+        // BYOK access badge
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
-                containerColor = if (isUnlimited) {
+                containerColor = if (hasByokKey) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                 } else {
                     MaterialTheme.colorScheme.surface
@@ -200,16 +198,15 @@ fun SettingsApiKeysScreen(
                 )
                 Column {
                     Text(
-                        text = stringResource(R.string.settings_daily_quota),
+                        text = stringResource(R.string.settings_ai_access),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = if (isUnlimited) {
-                            "Unlimited - BYOK key set"
-                        } else {
-                            "$remainingQuota / ${AIQuotaManager.MAX_DAILY_FREE_QUOTA} free chats left today"
-                        },
+                        text = stringResource(
+                            if (hasByokKey) R.string.settings_ai_byok_ready
+                            else R.string.settings_ai_byok_required
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -248,7 +245,7 @@ fun SettingsApiKeysScreen(
             }
         }
 
-        // AI Voice - spoken replies in a natural voice, no cost
+        // AI Voice - spoken replies using a saved BYOK key when configured
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
@@ -328,7 +325,7 @@ fun SettingsApiKeysScreen(
             onToggleVisible = { geminiVisible = !geminiVisible },
             onSave = {
                 AIQuotaManager.saveCustomGeminiKey(context, geminiKey.trim())
-                refreshQuota()
+                refreshByokStatus()
                 geminiStatus = if (geminiKey.isBlank()) context.getString(R.string.settings_key_cleared, "Gemini") else context.getString(R.string.settings_key_saved, "Gemini")
                 geminiStatusOk = true
             },
@@ -357,7 +354,7 @@ fun SettingsApiKeysScreen(
             onClear = {
                 geminiKey = ""
                 AIQuotaManager.saveCustomGeminiKey(context, null)
-                refreshQuota()
+                refreshByokStatus()
                 geminiStatus = context.getString(R.string.settings_key_cleared, "Gemini")
                 geminiStatusOk = true
             },
@@ -379,7 +376,7 @@ fun SettingsApiKeysScreen(
             onToggleVisible = { groqVisible = !groqVisible },
             onSave = {
                 AIQuotaManager.saveCustomGroqKey(context, groqKey.trim())
-                refreshQuota()
+                refreshByokStatus()
                 groqStatus = if (groqKey.isBlank()) context.getString(R.string.settings_key_cleared, "Groq") else context.getString(R.string.settings_key_saved, "Groq")
                 groqStatusOk = true
             },
@@ -408,7 +405,7 @@ fun SettingsApiKeysScreen(
             onClear = {
                 groqKey = ""
                 AIQuotaManager.saveCustomGroqKey(context, null)
-                refreshQuota()
+                refreshByokStatus()
                 groqStatus = context.getString(R.string.settings_key_cleared, "Groq")
                 groqStatusOk = true
             },
@@ -430,7 +427,7 @@ fun SettingsApiKeysScreen(
             onToggleVisible = { openRouterVisible = !openRouterVisible },
             onSave = {
                 AIQuotaManager.saveCustomOpenRouterKey(context, openRouterKey.trim())
-                refreshQuota()
+                refreshByokStatus()
                 openRouterStatus = if (openRouterKey.isBlank()) context.getString(R.string.settings_key_cleared, "OpenRouter") else context.getString(R.string.settings_key_saved, "OpenRouter")
                 openRouterStatusOk = true
             },
@@ -459,7 +456,7 @@ fun SettingsApiKeysScreen(
             onClear = {
                 openRouterKey = ""
                 AIQuotaManager.saveCustomOpenRouterKey(context, null)
-                refreshQuota()
+                refreshByokStatus()
                 openRouterStatus = context.getString(R.string.settings_key_cleared, "OpenRouter")
                 openRouterStatusOk = true
             },

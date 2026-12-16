@@ -10,6 +10,7 @@ import java.util.Locale
 
 object AIQuotaManager {
 
+    /** Legacy local counter only; it does not grant access or imply a free tier. */
     const val MAX_DAILY_FREE_QUOTA = 20
     private const val PREFS_NAME = "daily_ai_usage_prefs"
     private const val KEY_CUSTOM_GEMINI_KEY = "custom_gemini_api_key"
@@ -195,8 +196,8 @@ object AIQuotaManager {
         getPrefs(context).edit().putBoolean(KEY_BOLO_MODE_ENABLED, enabled).apply()
     }
 
-    /** Natural cloud voice (Gemini TTS free tier) for spoken replies.
-     *  ON by default when a Gemini key exists; device TTS is the fallback. */
+    /** Natural cloud voice for spoken replies when a user key is configured.
+     *  Device TTS remains the fallback; provider limits may apply. */
     fun isNaturalTtsEnabled(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_NATURAL_TTS_ENABLED, true)
 
@@ -226,17 +227,8 @@ object AIQuotaManager {
         }
     }
 
-    fun canExecuteAI(context: Context): Boolean {
-        // 1. If user has any BYOK key (Gemini or Groq) configured, ALWAYS return true (unlimited)
-        if (isUnlimited(context)) {
-            return true
-        }
-
-        // 2. Otherwise, check daily count against MAX_DAILY_FREE_QUOTA (20)
-        val prefs = getPrefs(context)
-        val currentCount = checkAndResetDailyUsageIfNeeded(prefs)
-        return currentCount < MAX_DAILY_FREE_QUOTA
-    }
+    /** BYOK only: a local usage counter never grants developer-paid access. */
+    fun canExecuteAI(context: Context): Boolean = hasChatProviderKey(context)
 
     fun incrementUsage(context: Context) {
         val prefs = getPrefs(context)
@@ -253,11 +245,14 @@ object AIQuotaManager {
         return (MAX_DAILY_FREE_QUOTA - currentCount).coerceAtLeast(0)
     }
 
-    fun isUnlimited(context: Context): Boolean {
-        // Any BYOK key (Gemini or Groq) unlocks unlimited queries.
-        return !getCustomGeminiKey(context).isNullOrBlank() ||
-            !getCustomGroqKey(context).isNullOrBlank()
-    }
+    /** Chat can use Gemini, Groq or OpenRouter; Tavily is search-only. */
+    fun hasChatProviderKey(context: Context): Boolean =
+        !getCustomGeminiKey(context).isNullOrBlank() ||
+            !getCustomGroqKey(context).isNullOrBlank() ||
+            !getCustomOpenRouterKey(context).isNullOrBlank()
+
+    /** Legacy name: means a BYOK chat key exists, not unlimited provider usage. */
+    fun isUnlimited(context: Context): Boolean = hasChatProviderKey(context)
 
     fun getDailyUsageCount(context: Context): Int {
         val prefs = getPrefs(context)

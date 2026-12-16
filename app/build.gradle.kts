@@ -1,6 +1,4 @@
 import java.io.File
-import java.io.FileInputStream
-import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -24,21 +22,10 @@ android {
     // AI features enabled
     buildConfigField("boolean", "AI_FEATURES_ENABLED", "true")
 
-    // Read .env safely without breaking syntax if empty or missing
-    val envProps = Properties()
-    val envFile = rootProject.file(".env")
-    if (envFile.exists()) {
-      FileInputStream(envFile).use { stream ->
-        envProps.load(stream)
-      }
-    }
-    val geminiKey = (System.getenv("GEMINI_API_KEY") ?: envProps.getProperty("GEMINI_API_KEY") ?: "")
-      .trim().replace("\"", "\\\"")
-    val groqKey = (System.getenv("GROQ_API_KEY") ?: envProps.getProperty("GROQ_API_KEY") ?: "")
-      .trim().replace("\"", "\\\"")
-
-    buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
-    buildConfigField("String", "GROQ_API_KEY", "\"$groqKey\"")
+    // BYOK only: never read provider secrets from .env or build environment.
+    // Keep empty fields for compatibility and to make release canary checks explicit.
+    buildConfigField("String", "GEMINI_API_KEY", "\"\"")
+    buildConfigField("String", "GROQ_API_KEY", "\"\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

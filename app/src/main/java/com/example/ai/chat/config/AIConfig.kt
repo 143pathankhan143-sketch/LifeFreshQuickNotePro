@@ -1,11 +1,8 @@
 package com.example.ai.chat.config
 
-import com.example.BuildConfig
-
 /**
- * Provides access to AI API configurations securely.
- * Keys are loaded from BuildConfig (populated via .env / Secrets panel in AI Studio)
- * and never hardcoded in source files.
+ * AI configuration for BYOK-only release builds. Provider credentials are
+ * supplied by the active user's key store; there is no developer fallback.
  */
 object AIConfig {
 
@@ -182,57 +179,31 @@ object AIConfig {
     var agentModeProvider: (() -> Boolean)? = null
 
     val groqApiKey: String
-        get() {
-            val custom = try {
-                customGroqApiKeyProvider?.invoke()?.trim().orEmpty()
-            } catch (e: Throwable) {
-                ""
-            }
-            if (custom.isNotBlank()) return custom
-
-            return try {
-                val key = BuildConfig.GROQ_API_KEY
-                if (key.isNotBlank() && key != "DEFAULT_GROQ_API_KEY" && key != "null") key.trim() else ""
-            } catch (e: Throwable) {
-                ""
-            }
+        get() = try {
+            customGroqApiKeyProvider?.invoke()?.trim().orEmpty()
+        } catch (_: Throwable) {
+            ""
         }
 
     val geminiApiKey: String
-        get() {
-            val custom = try {
-                customGeminiApiKeyProvider?.invoke()?.trim().orEmpty()
-            } catch (e: Throwable) {
-                ""
-            }
-            if (custom.isNotBlank()) return custom
-
-            return try {
-                val key = BuildConfig.GEMINI_API_KEY
-                if (key.isNotBlank() && key != "DEFAULT_GEMINI_API_KEY" && key != "null") key.trim() else ""
-            } catch (e: Throwable) {
-                ""
-            }
+        get() = try {
+            customGeminiApiKeyProvider?.invoke()?.trim().orEmpty()
+        } catch (_: Throwable) {
+            ""
         }
 
     val openrouterApiKey: String
-        get() {
-            val custom = try {
-                customOpenRouterApiKeyProvider?.invoke()?.trim().orEmpty()
-            } catch (e: Throwable) {
-                ""
-            }
-            return custom
+        get() = try {
+            customOpenRouterApiKeyProvider?.invoke()?.trim().orEmpty()
+        } catch (_: Throwable) {
+            ""
         }
 
     val tavilyApiKey: String
-        get() {
-            val custom = try {
-                customTavilyApiKeyProvider?.invoke()?.trim().orEmpty()
-            } catch (e: Throwable) {
-                ""
-            }
-            return custom
+        get() = try {
+            customTavilyApiKeyProvider?.invoke()?.trim().orEmpty()
+        } catch (_: Throwable) {
+            ""
         }
 
     /** True when the user turned Agent Mode on in Settings. */

@@ -237,7 +237,7 @@ fun SettingsProfileScreen(
             Text(stringResource(R.string.profile_no_details), style = MaterialTheme.typography.bodyMedium)
         }
 
-        // AI Assistant Configuration (BYOK & Quota Indicator)
+        // AI Assistant Configuration (BYOK access indicator)
         AIAssistantConfigCard()
     }
 }
