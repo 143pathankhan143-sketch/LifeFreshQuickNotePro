@@ -384,6 +384,7 @@ object AiVoicePlayer {
 
     /** Cuts whatever is playing right now (barge-in / screen leave / toggle off). */
     fun stop() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         synchronized(this) {
             speakToken++
         }

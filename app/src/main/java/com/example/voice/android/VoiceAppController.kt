@@ -77,14 +77,16 @@ class VoiceAppController(
     knownVoices: () -> Set<String> = { emptySet() }
 ) {
 
-    private val loop = VoiceLoop(
-        texts = texts,
-        enabled = enabled,
-        confirmNavigation = confirmNavigation,
-        knownVoices = knownVoices
-    )
+    private val loop by lazy {
+        VoiceLoop(
+            texts = texts,
+            enabled = enabled,
+            confirmNavigation = confirmNavigation,
+            knownVoices = knownVoices
+        )
+    }
 
-    private val voiceInput = VoiceInputHelper(context)
+    private val voiceInput by lazy { VoiceInputHelper(context) }
     private var job: Job? = null
 
     /**
@@ -95,8 +97,8 @@ class VoiceAppController(
      */
     private var listenAttempt: Long = 0L
 
-    val isSessionActive: Boolean get() = loop.isSessionActive
-    val isListening: Boolean get() = voiceInput.isListening
+    val isSessionActive: Boolean get() = ReleaseFeatureFlags.AI_FEATURES_ENABLED && loop.isSessionActive
+    val isListening: Boolean get() = ReleaseFeatureFlags.AI_FEATURES_ENABLED && voiceInput.isListening
 
     /** Mic button: start a one-shot session, or stop the running one. */
     fun toggleMic() {
@@ -116,6 +118,7 @@ class VoiceAppController(
      * reading an answer aloud on the very screen we are switching to.
      */
     fun cancelSession() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         if (!loop.isSessionActive) {
             handler.showConfirmCard(null)
             handler.onSessionChanged(false)
@@ -128,6 +131,7 @@ class VoiceAppController(
 
     /** "ruko/chup/stop" from outside the loop, or the AI chat's stop button. */
     fun stopSpeaking() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         AiVoicePlayer.stop()
     }
 
@@ -137,6 +141,7 @@ class VoiceAppController(
      * open behind another app (privacy + battery), and nothing is executed.
      */
     fun abandonSilently() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         job?.cancel()
         loop.abandon()
         endSessionNow()
@@ -144,10 +149,12 @@ class VoiceAppController(
 
     /** M3/M4/M5: the host finished an [VoiceEffect.Execute] — settle the turn. */
     fun onExecutionFinished() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         runScript(loop.onExecutionFinished())
     }
 
     fun shutdown() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         job?.cancel()
         stopEverythingNow()
         voiceInput.shutdown()

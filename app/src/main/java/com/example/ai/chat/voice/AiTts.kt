@@ -103,7 +103,7 @@ object AiTts {
     private var currentUtteranceId: String? = null
     private var lastStopAtMs = 0L
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private var doneFallback: Runnable? = null
     private var startWatchdog: Runnable? = null
     private var readyTimeout: Runnable? = null
@@ -492,6 +492,7 @@ object AiTts {
     }
 
     fun stop() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         // Barge-in must also drop anything queued but not yet speaking: a
         // slow engine init otherwise speaks a stale (older reply) chunk long
         // after the user moved on to the next question (the "A1 during Q3"

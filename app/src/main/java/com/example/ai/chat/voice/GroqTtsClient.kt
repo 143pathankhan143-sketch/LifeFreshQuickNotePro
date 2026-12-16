@@ -51,11 +51,13 @@ object GroqTtsClient {
     private const val VOICE_FEMALE = "hannah"
     private const val VOICE_MALE = "troy"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun isConfigured(): Boolean = ReleaseFeatureFlags.AI_FEATURES_ENABLED && AIConfig.groqApiKey.isNotBlank()
 

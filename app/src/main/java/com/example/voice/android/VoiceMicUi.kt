@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.config.ReleaseFeatureFlags
 
 /**
  * The one voice entry point for the whole app: a mic button that is always
@@ -40,6 +41,7 @@ fun VoiceMicButton(
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
     FloatingActionButton(
         onClick = onTap,
         containerColor = if (listening) {
@@ -72,6 +74,7 @@ fun VoiceConfirmBanner(
     prompt: String?,
     modifier: Modifier = Modifier
 ) {
+    if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
     AnimatedVisibility(
         visible = prompt != null,
         enter = fadeIn() + slideInVertically { it / 2 },

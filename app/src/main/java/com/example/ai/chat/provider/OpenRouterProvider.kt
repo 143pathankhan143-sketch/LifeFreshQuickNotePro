@@ -32,12 +32,16 @@ import java.util.concurrent.TimeUnit
  */
 class OpenRouterProvider(
     private val apiKeyProvider: () -> String = { AIConfig.openrouterApiKey },
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient? = null
 ) : AIProvider {
+    private val httpClient by lazy {
+        client ?: OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     override val name: String = "OpenRouter"
     override val isConfigured: Boolean
         get() = ReleaseFeatureFlags.AI_FEATURES_ENABLED && apiKeyProvider().isNotBlank()
@@ -99,7 +103,7 @@ class OpenRouterProvider(
                         .post(requestJson.toString().toRequestBody(mediaType))
                         .build()
 
-                    val attempt: ModelAttempt = client.newCall(request).execute().use { response ->
+                    val attempt: ModelAttempt = httpClient.newCall(request).execute().use { response ->
                         val code = response.code
 
                         if (response.isSuccessful) {

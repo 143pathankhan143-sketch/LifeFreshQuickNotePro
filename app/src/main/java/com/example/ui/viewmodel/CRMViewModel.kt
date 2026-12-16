@@ -57,7 +57,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         syncDao = database.syncDao
     )
     private val repository = LeadRepository(database.leadDao, leadSyncMutationCoordinator)
-    val aiChatRepository = AIChatRepository(database.aiChatDao)
+    val aiChatRepository by lazy { AIChatRepository(database.aiChatDao) }
 
     private val _currentUidFlow = MutableStateFlow<String?>(FirebaseAuth.getInstance().currentUser?.uid)
     val currentUidFlow: StateFlow<String?> = _currentUidFlow.asStateFlow()

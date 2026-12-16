@@ -102,10 +102,11 @@ class DefaultAIChatRepository(
      * (for example "10 din baad call karna hai") into a concrete reminder
      * date. Computed once per app launch.
      */
-    private val fullSystemInstruction: String =
+    private val fullSystemInstruction: String by lazy {
         systemInstruction +
             "\nToday's date: " +
             SimpleDateFormat("yyyy-MM-dd (EEEE)", Locale.ENGLISH).format(Date())
+    }
 
     @Volatile
     private var crmSnapshotProvider: (() -> String)? = null
