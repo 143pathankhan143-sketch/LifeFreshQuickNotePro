@@ -37,6 +37,9 @@ import com.example.data.AppLanguage
 import com.example.data.LanguagePackMetadata
 import com.example.data.PlayLanguageInstallState
 import com.example.data.security.AIQuotaManager
+import com.example.data.security.CredentialIssue
+import com.example.data.security.CredentialProvider
+import com.example.data.security.CredentialResult
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
@@ -394,21 +397,51 @@ fun AccountPolicyItem(
 
 @Composable
 fun AIAssistantConfigCard(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accountUid: String = ""
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var customKey by remember { mutableStateOf(AIQuotaManager.getCustomGeminiKey(context) ?: "") }
-    var keyVisible by remember { mutableStateOf(false) }
-    var hasByokKey by remember { mutableStateOf(AIQuotaManager.hasChatProviderKey(context)) }
-    var isTestingKey by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var isSuccessStatus by remember { mutableStateOf(true) }
-    var groqKey by remember { mutableStateOf(AIQuotaManager.getCustomGroqKey(context) ?: "") }
-    var groqKeyVisible by remember { mutableStateOf(false) }
-    var isTestingGroqKey by remember { mutableStateOf(false) }
-    var groqStatusMessage by remember { mutableStateOf<String?>(null) }
-    var isGroqSuccessStatus by remember { mutableStateOf(true) }
+    val credentialReads = remember(accountUid) {
+        listOf(CredentialProvider.GEMINI, CredentialProvider.GROQ).associateWith {
+            AIQuotaManager.getCredentialRead(context, it, accountUid)
+        }
+    }
+    var customKey by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GEMINI]?.key.orEmpty()) }
+    var keyVisible by remember(accountUid) { mutableStateOf(false) }
+    var hasByokKey by remember(accountUid) { mutableStateOf(AIQuotaManager.hasChatProviderKey(context, accountUid)) }
+    var isTestingKey by remember(accountUid) { mutableStateOf(false) }
+    var statusMessage by remember(accountUid) {
+        mutableStateOf(credentialReads[CredentialProvider.GEMINI]?.issue?.takeUnless { it == CredentialIssue.NO_ACCOUNT }?.let { credentialIssueMessage(context, it) })
+    }
+    var isSuccessStatus by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GEMINI]?.issue == null) }
+    var groqKey by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GROQ]?.key.orEmpty()) }
+    var groqKeyVisible by remember(accountUid) { mutableStateOf(false) }
+    var isTestingGroqKey by remember(accountUid) { mutableStateOf(false) }
+    var groqStatusMessage by remember(accountUid) {
+        mutableStateOf(credentialReads[CredentialProvider.GROQ]?.issue?.takeUnless { it == CredentialIssue.NO_ACCOUNT }?.let { credentialIssueMessage(context, it) })
+    }
+    var isGroqSuccessStatus by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GROQ]?.issue == null) }
+    var legacyStatus by remember(accountUid) { mutableStateOf(AIQuotaManager.getLegacyCredentialStatus(context)) }
+    var legacyOperationMessage by remember(accountUid) { mutableStateOf<String?>(null) }
+    var legacyOperationOk by remember(accountUid) { mutableStateOf(true) }
+
+    fun reportCredential(
+        provider: CredentialProvider,
+        result: CredentialResult,
+        clearing: Boolean,
+        setStatus: (String?) -> Unit,
+        setOk: (Boolean) -> Unit
+    ): Boolean {
+        hasByokKey = AIQuotaManager.hasChatProviderKey(context, accountUid)
+        setOk(result.success)
+        setStatus(
+            if (result.success) context.getString(
+                if (clearing) R.string.settings_key_cleared else R.string.settings_key_saved, provider.label
+            ) else credentialIssueMessage(context, result.issue ?: CredentialIssue.STORAGE_UNAVAILABLE)
+        )
+        return result.success
+    }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -499,6 +532,38 @@ fun AIAssistantConfigCard(
                 }
             }
 
+            CredentialAccountNotice(accountUid)
+            LegacyCredentialNotice(
+                status = legacyStatus,
+                accountUid = accountUid,
+                operationMessage = legacyOperationMessage,
+                operationOk = legacyOperationOk,
+                onClaim = {
+                    val result = AIQuotaManager.claimLegacyCredentials(context, accountUid)
+                    legacyStatus = AIQuotaManager.getLegacyCredentialStatus(context)
+                    legacyOperationOk = result.success
+                    legacyOperationMessage = if (result.success) {
+                        if (customKey.isBlank()) customKey = AIQuotaManager.getCredentialRead(context, CredentialProvider.GEMINI, accountUid).key.orEmpty()
+                        if (groqKey.isBlank()) groqKey = AIQuotaManager.getCredentialRead(context, CredentialProvider.GROQ, accountUid).key.orEmpty()
+                        hasByokKey = AIQuotaManager.hasChatProviderKey(context, accountUid)
+                        context.getString(
+                            when {
+                                result.claimed.isNotEmpty() -> R.string.settings_key_legacy_claimed
+                                legacyStatus.providers.isNotEmpty() -> R.string.settings_key_legacy_kept
+                                else -> R.string.settings_key_legacy_already_set
+                            }
+                        )
+                    } else credentialIssueMessage(context, result.issue ?: CredentialIssue.STORAGE_UNAVAILABLE)
+                },
+                onDiscard = {
+                    val result = AIQuotaManager.discardLegacyCredentials(context, accountUid)
+                    legacyStatus = AIQuotaManager.getLegacyCredentialStatus(context)
+                    legacyOperationOk = result.success
+                    legacyOperationMessage = if (result.success) context.getString(R.string.settings_key_legacy_discarded)
+                        else credentialIssueMessage(context, result.issue ?: CredentialIssue.STORAGE_UNAVAILABLE)
+                }
+            )
+
             // Custom Key TextField
             OutlinedTextField(
                 value = customKey,
@@ -509,6 +574,7 @@ fun AIAssistantConfigCard(
                 label = { Text(stringResource(R.string.settings_gemini_key)) },
                 placeholder = { Text(stringResource(R.string.settings_gemini_key_ph)) },
                 singleLine = true,
+                enabled = accountUid.isNotBlank(),
                 visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(onClick = { keyVisible = !keyVisible }) {
@@ -533,15 +599,14 @@ fun AIAssistantConfigCard(
                     onClick = {
                         val trimmed = customKey.trim()
                         if (trimmed.isNotBlank()) {
-                            AIQuotaManager.saveCustomGeminiKey(context, trimmed)
-                            hasByokKey = AIQuotaManager.hasChatProviderKey(context)
-                            statusMessage = context.getString(R.string.settings_key_saved, "Gemini")
-                            isSuccessStatus = true
+                            val result = AIQuotaManager.saveCustomGeminiKey(context, trimmed, accountUid)
+                            reportCredential(CredentialProvider.GEMINI, result, false, { statusMessage = it }, { isSuccessStatus = it })
                         } else {
-                            statusMessage = "Please paste a valid key first."
+                            statusMessage = context.getString(R.string.settings_key_paste_valid)
                             isSuccessStatus = false
                         }
                     },
+                    enabled = accountUid.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -561,31 +626,32 @@ fun AIAssistantConfigCard(
                     onClick = {
                         val trimmed = customKey.trim()
                         if (trimmed.isBlank()) {
-                            statusMessage = "Please enter an API key to test."
+                            statusMessage = context.getString(R.string.settings_key_enter_to_test)
                             isSuccessStatus = false
                         } else {
                             isTestingKey = true
-                            statusMessage = "Testing key connectivity..."
+                            statusMessage = context.getString(R.string.settings_key_testing)
                             isSuccessStatus = true
                             coroutineScope.launch {
                                 val repository = com.example.data.repository.AIServiceRepository()
                                 val testResult = repository.testGeminiKey(trimmed)
+                                if (AIQuotaManager.getCredentialOwner(context) != accountUid) return@launch
                                 isTestingKey = false
                                 testResult.fold(
                                     onSuccess = {
-                                        statusMessage = "Key Valid & Connected!"
+                                        statusMessage = context.getString(R.string.settings_key_valid)
                                         isSuccessStatus = true
                                     },
                                     onFailure = { error ->
-                                        val reason = error.message?.takeIf { it.isNotBlank() } ?: "Unknown error"
-                                        statusMessage = "Key test failed: $reason"
+                                        val reason = error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error)
+                                        statusMessage = context.getString(R.string.settings_key_test_failed, reason)
                                         isSuccessStatus = false
                                     }
                                 )
                             }
                         }
                     },
-                    enabled = !isTestingKey,
+                    enabled = accountUid.isNotBlank() && !isTestingKey,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1.1f)
@@ -610,12 +676,12 @@ fun AIAssistantConfigCard(
 
                 OutlinedButton(
                     onClick = {
-                        customKey = ""
-                        AIQuotaManager.saveCustomGeminiKey(context, null)
-                        hasByokKey = AIQuotaManager.hasChatProviderKey(context)
-                        statusMessage = context.getString(R.string.settings_key_cleared, "Gemini")
-                        isSuccessStatus = true
+                        val result = AIQuotaManager.saveCustomGeminiKey(context, null, accountUid)
+                        if (reportCredential(CredentialProvider.GEMINI, result, true, { statusMessage = it }, { isSuccessStatus = it })) {
+                            customKey = ""
+                        }
                     },
+                    enabled = accountUid.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
@@ -699,6 +765,7 @@ fun AIAssistantConfigCard(
                 label = { Text(stringResource(R.string.settings_groq_key2)) },
                 placeholder = { Text(stringResource(R.string.settings_groq_key_ph)) },
                 singleLine = true,
+                enabled = accountUid.isNotBlank(),
                 visualTransformation = if (groqKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(onClick = { groqKeyVisible = !groqKeyVisible }) {
@@ -722,15 +789,14 @@ fun AIAssistantConfigCard(
                     onClick = {
                         val trimmed = groqKey.trim()
                         if (trimmed.isNotBlank()) {
-                            AIQuotaManager.saveCustomGroqKey(context, trimmed)
-                            hasByokKey = AIQuotaManager.hasChatProviderKey(context)
-                            groqStatusMessage = context.getString(R.string.settings_key_saved, "Groq")
-                            isGroqSuccessStatus = true
+                            val result = AIQuotaManager.saveCustomGroqKey(context, trimmed, accountUid)
+                            reportCredential(CredentialProvider.GROQ, result, false, { groqStatusMessage = it }, { isGroqSuccessStatus = it })
                         } else {
-                            groqStatusMessage = "Please paste a valid key first."
+                            groqStatusMessage = context.getString(R.string.settings_key_paste_valid)
                             isGroqSuccessStatus = false
                         }
                     },
+                    enabled = accountUid.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -750,31 +816,32 @@ fun AIAssistantConfigCard(
                     onClick = {
                         val trimmed = groqKey.trim()
                         if (trimmed.isBlank()) {
-                            groqStatusMessage = "Please enter an API key to test."
+                            groqStatusMessage = context.getString(R.string.settings_key_enter_to_test)
                             isGroqSuccessStatus = false
                         } else {
                             isTestingGroqKey = true
-                            groqStatusMessage = "Testing key connectivity..."
+                            groqStatusMessage = context.getString(R.string.settings_key_testing)
                             isGroqSuccessStatus = true
                             coroutineScope.launch {
                                 val repository = com.example.data.repository.AIServiceRepository()
                                 val testResult = repository.testGroqKey(trimmed)
+                                if (AIQuotaManager.getCredentialOwner(context) != accountUid) return@launch
                                 isTestingGroqKey = false
                                 testResult.fold(
                                     onSuccess = {
-                                        groqStatusMessage = "Key Valid & Connected!"
+                                        groqStatusMessage = context.getString(R.string.settings_key_valid)
                                         isGroqSuccessStatus = true
                                     },
                                     onFailure = { error ->
-                                        val reason = error.message?.takeIf { it.isNotBlank() } ?: "Unknown error"
-                                        groqStatusMessage = "Key test failed: $reason"
+                                        val reason = error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error)
+                                        groqStatusMessage = context.getString(R.string.settings_key_test_failed, reason)
                                         isGroqSuccessStatus = false
                                     }
                                 )
                             }
                         }
                     },
-                    enabled = !isTestingGroqKey,
+                    enabled = accountUid.isNotBlank() && !isTestingGroqKey,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1.1f)
@@ -799,12 +866,12 @@ fun AIAssistantConfigCard(
 
                 OutlinedButton(
                     onClick = {
-                        groqKey = ""
-                        AIQuotaManager.saveCustomGroqKey(context, null)
-                        hasByokKey = AIQuotaManager.hasChatProviderKey(context)
-                        groqStatusMessage = context.getString(R.string.settings_key_cleared, "Groq")
-                        isGroqSuccessStatus = true
+                        val result = AIQuotaManager.saveCustomGroqKey(context, null, accountUid)
+                        if (reportCredential(CredentialProvider.GROQ, result, true, { groqStatusMessage = it }, { isGroqSuccessStatus = it })) {
+                            groqKey = ""
+                        }
                     },
+                    enabled = accountUid.isNotBlank(),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error

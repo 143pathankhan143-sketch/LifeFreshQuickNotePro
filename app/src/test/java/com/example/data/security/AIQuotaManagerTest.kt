@@ -1,6 +1,7 @@
 package com.example.data.security
 
 import android.content.Context
+import com.example.data.ActiveAccountStore
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,14 +24,19 @@ class AIQuotaManagerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        AIQuotaManager.saveCustomGeminiKey(context, null)
-        AIQuotaManager.saveCustomGroqKey(context, null)
-        AIQuotaManager.saveCustomOpenRouterKey(context, null)
-        AIQuotaManager.saveCustomTavilyKey(context, null)
-        context.getSharedPreferences("daily_ai_usage_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        AIQuotaManager.overrideCredentialCipherForTesting(TestCredentialCipher())
+        ActiveAccountStore.clearActiveUid(context)
+        context.getSharedPreferences(ByokCredentialStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences(ByokCredentialStore.LEGACY_PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        ActiveAccountStore.setActiveUid(context, "synthetic-owner-a")
+    }
+
+    @After
+    fun tearDown() {
+        ActiveAccountStore.clearActiveUid(context)
+        context.getSharedPreferences(ByokCredentialStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences(ByokCredentialStore.LEGACY_PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        AIQuotaManager.overrideCredentialCipherForTesting(null)
     }
 
     @Test
@@ -81,6 +88,22 @@ class AIQuotaManagerTest {
         AIQuotaManager.saveCustomGroqKey(context, "synthetic-groq")
         assertTrue(AIQuotaManager.hasChatProviderKey(context))
         assertTrue(AIQuotaManager.canExecuteAI(context))
+    }
+
+    @Test
+    fun `account switch and logout never expose another account key`() {
+        assertTrue(AIQuotaManager.saveCustomGeminiKey(context, "synthetic-a").success)
+        assertEquals("synthetic-a", AIQuotaManager.getCustomGeminiKey(context))
+        ActiveAccountStore.setActiveUid(context, "synthetic-owner-b")
+        assertNull(AIQuotaManager.getCustomGeminiKey(context))
+        assertFalse(AIQuotaManager.canExecuteAI(context))
+        assertEquals(CredentialIssue.ACCOUNT_CHANGED, AIQuotaManager.saveCustomGeminiKey(context, "synthetic-stale", "synthetic-owner-a").issue)
+        assertTrue(AIQuotaManager.saveCustomGeminiKey(context, "synthetic-b").success)
+        ActiveAccountStore.clearActiveUid(context)
+        assertNull(AIQuotaManager.getCustomGeminiKey(context))
+        assertFalse(AIQuotaManager.canExecuteAI(context))
+        ActiveAccountStore.setActiveUid(context, "synthetic-owner-a")
+        assertEquals("synthetic-a", AIQuotaManager.getCustomGeminiKey(context))
     }
 
     @Test

@@ -577,7 +577,8 @@ fun SettingsTab(
 
             "api_keys" -> {
                 SettingsApiKeysScreen(
-                    onBack = { activeSubScreen = null }
+                    onBack = { activeSubScreen = null },
+                    accountUid = currentUser?.uid.orEmpty()
                 )
             }
 

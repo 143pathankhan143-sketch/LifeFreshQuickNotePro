@@ -238,6 +238,6 @@ fun SettingsProfileScreen(
         }
 
         // AI Assistant Configuration (BYOK access indicator)
-        AIAssistantConfigCard()
+        AIAssistantConfigCard(accountUid = currentUser?.uid.orEmpty())
     }
 }
