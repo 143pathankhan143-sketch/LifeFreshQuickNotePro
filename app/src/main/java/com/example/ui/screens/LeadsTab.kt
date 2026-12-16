@@ -313,18 +313,18 @@ fun LeadsTab(
                     
                     Text(
                         text = if (isSearchMode) {
-                            "No Matching Clients Found"
+                            stringResource(R.string.leads_empty_search_title)
                         } else if (isDraftsFilter) {
-                            "No Drafts Found"
+                            stringResource(R.string.leads_empty_drafts_title)
                         } else if (isReminderFilter) {
                             when (activeFilter) {
-                                "rem-today" -> "No Reminders Today"
-                                "rem-overdue" -> "No Overdue Reminders"
-                                "rem-upcoming" -> "No Upcoming Reminders"
-                                else -> "No Reminders Scheduled"
+                                "rem-today" -> stringResource(R.string.leads_empty_today_title)
+                                "rem-overdue" -> stringResource(R.string.leads_empty_overdue_title)
+                                "rem-upcoming" -> stringResource(R.string.leads_empty_upcoming_title)
+                                else -> stringResource(R.string.leads_empty_reminders_title)
                             }
                         } else {
-                            "No Wellness Clients Found"
+                            stringResource(R.string.leads_empty_title)
                         },
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.ExtraBold,
@@ -336,18 +336,18 @@ fun LeadsTab(
                     
                     Text(
                         text = if (isSearchMode) {
-                            "We couldn't find any clients matching \"$searchQuery\". Try checking the spelling, searching by mobile number, or wellness issue."
+                            stringResource(R.string.leads_empty_search, searchQuery)
                         } else if (isDraftsFilter) {
-                            "Jab aap AI chat me lead banate waqt rokte ya cancel karte ho, adhuri details yahan draft ke roop me save hoti hain."
+                            stringResource(R.string.leads_empty_drafts)
                         } else if (isReminderFilter) {
                             when (activeFilter) {
-                                "rem-today" -> "You're all caught up for today! No wellness follow-ups or alerts are scheduled right now."
-                                "rem-overdue" -> "Great job! You have no outstanding or missed reminders. All follow-ups are fully up to date."
-                                "rem-upcoming" -> "No upcoming wellness check-ins scheduled. Set custom reminders on client profiles to organize your coaching calendar."
-                                else -> "Your coaching schedule is completely clear of alerts. Set a follow-up reminder to keep your clients on track."
+                                "rem-today" -> stringResource(R.string.leads_empty_today)
+                                "rem-overdue" -> stringResource(R.string.leads_empty_overdue)
+                                "rem-upcoming" -> stringResource(R.string.leads_empty_upcoming)
+                                else -> stringResource(R.string.leads_empty_reminders)
                             }
                         } else {
-                            "Start tracking your wellness client progress, scheduling reminders, and logging call sessions by creating your first client record."
+                            stringResource(R.string.leads_empty_default)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

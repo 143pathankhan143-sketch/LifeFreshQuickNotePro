@@ -1,6 +1,7 @@
 package com.example.voice.android
 
 import com.example.voice.VoiceHandoffTiming
+import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -28,6 +29,10 @@ object VoiceHandoff {
     val prompts: StateFlow<String?> = _prompts
 
     fun post(prompt: String) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            clear()
+            return
+        }
         val trimmed = prompt.trim()
         _prompts.value = trimmed.ifBlank { null }
         postedAtMs = if (trimmed.isBlank()) 0L else nowProvider()
@@ -38,6 +43,10 @@ object VoiceHandoff {
      * nothing, or when the prompt is older than [maxAgeMs] (stale).
      */
     fun consumeIfFresh(maxAgeMs: Long = VoiceHandoffTiming.MAX_AGE_MS): String? {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            clear()
+            return null
+        }
         val pending = _prompts.value
         _prompts.value = null
         val postedAt = postedAtMs

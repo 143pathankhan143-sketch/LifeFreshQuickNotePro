@@ -1,5 +1,7 @@
 package com.example.ai.chat.config
 
+import com.example.config.ReleaseFeatureFlags
+
 /**
  * AI configuration for BYOK-only release builds. Provider credentials are
  * supplied by the active user's key store; there is no developer fallback.
@@ -180,28 +182,32 @@ object AIConfig {
 
     val groqApiKey: String
         get() = try {
-            customGroqApiKeyProvider?.invoke()?.trim().orEmpty()
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) ""
+            else customGroqApiKeyProvider?.invoke()?.trim().orEmpty()
         } catch (_: Throwable) {
             ""
         }
 
     val geminiApiKey: String
         get() = try {
-            customGeminiApiKeyProvider?.invoke()?.trim().orEmpty()
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) ""
+            else customGeminiApiKeyProvider?.invoke()?.trim().orEmpty()
         } catch (_: Throwable) {
             ""
         }
 
     val openrouterApiKey: String
         get() = try {
-            customOpenRouterApiKeyProvider?.invoke()?.trim().orEmpty()
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) ""
+            else customOpenRouterApiKeyProvider?.invoke()?.trim().orEmpty()
         } catch (_: Throwable) {
             ""
         }
 
     val tavilyApiKey: String
         get() = try {
-            customTavilyApiKeyProvider?.invoke()?.trim().orEmpty()
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) ""
+            else customTavilyApiKeyProvider?.invoke()?.trim().orEmpty()
         } catch (_: Throwable) {
             ""
         }
@@ -209,7 +215,8 @@ object AIConfig {
     /** True when the user turned Agent Mode on in Settings. */
     val isAgentMode: Boolean
         get() = try {
-            agentModeProvider?.invoke() ?: false
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) false
+            else agentModeProvider?.invoke() ?: false
         } catch (e: Throwable) {
             false
         }

@@ -547,7 +547,7 @@ fun SettingsPrivacyScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = stringResource(R.string.legal_last_updated, "July 2026"),
+            text = stringResource(R.string.legal_last_updated, stringResource(R.string.legal_release_date)),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -831,7 +831,7 @@ fun SettingsTermsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = stringResource(R.string.legal_last_updated, "July 2026"),
+            text = stringResource(R.string.legal_last_updated, stringResource(R.string.legal_release_date)),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant

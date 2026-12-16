@@ -86,7 +86,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.CheckCircle
 import com.example.BuildConfig
-import com.example.data.security.AIQuotaManager
+import com.example.config.ReleaseFeatureFlags
 import com.example.ui.screens.settings.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,8 +95,6 @@ fun SettingsTab(
     viewModel: CRMViewModel,
     authViewModel: com.example.ui.viewmodel.AuthViewModel,
     onOpenPolicy: (String) -> Unit,
-    onOpenAIDesignPreview: () -> Unit = {},
-    onOpenAISettings: () -> Unit = {},
     onRequestAuthentication: () -> Unit = {},
     activeSubScreenParam: String? = null,
     onActiveSubScreenChange: (String?) -> Unit = {}
@@ -215,12 +213,16 @@ fun SettingsTab(
     var activeSubScreen by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(activeSubScreen) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED && activeSubScreen == "api_keys") {
+            activeSubScreen = null
+        }
         onActiveSubScreenChange(activeSubScreen)
     }
 
     LaunchedEffect(activeSubScreenParam) {
-        if (activeSubScreen != activeSubScreenParam) {
-            activeSubScreen = activeSubScreenParam
+        val allowed = if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED && activeSubScreenParam == "api_keys") null else activeSubScreenParam
+        if (activeSubScreen != allowed) {
+            activeSubScreen = allowed
         }
     }
 
@@ -360,7 +362,7 @@ fun SettingsTab(
             .testTag("settings_tab"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        when (activeSubScreen) {
+        when (if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED && activeSubScreen == "api_keys") null else activeSubScreen) {
             null -> {
                 // Header Row
                 Row(
@@ -487,22 +489,24 @@ fun SettingsTab(
                     }
 
                     // AI API Keys (BYOK: Gemini / Groq / OpenRouter / Tavily + Agent Mode)
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        SettingsMenuItem(
-                            icon = Icons.Default.AutoAwesome,
-                            title = stringResource(R.string.settings_ai_api_keys_title),
-                            subtitle = stringResource(R.string.settings_api_keys_sub),
-                            onClick = { activeSubScreen = "api_keys" },
-                            testTag = "menu_ai_api_keys"
-                        )
+                    if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SettingsMenuItem(
+                                icon = Icons.Default.AutoAwesome,
+                                title = stringResource(R.string.settings_ai_api_keys_title),
+                                subtitle = stringResource(R.string.settings_api_keys_sub),
+                                onClick = { activeSubScreen = "api_keys" },
+                                testTag = "menu_ai_api_keys"
+                            )
+                        }
                     }
 
                     // Account & Data
@@ -576,7 +580,7 @@ fun SettingsTab(
             }
 
             "api_keys" -> {
-                SettingsApiKeysScreen(
+                if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) SettingsApiKeysScreen(
                     onBack = { activeSubScreen = null },
                     accountUid = currentUser?.uid.orEmpty()
                 )

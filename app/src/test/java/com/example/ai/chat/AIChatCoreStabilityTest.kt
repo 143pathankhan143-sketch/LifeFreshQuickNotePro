@@ -19,11 +19,15 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AIChatCoreStabilityTest {
+    @org.junit.Before
+    fun aiReadinessOnly() {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
+    }
     private class FakeProvider(
         override val name: String,
         override val isConfigured: Boolean = true,
         private val result: AIProviderResult
-    ) : AIProvider {
+    ) : NonStreamingTestProvider {
         var callCount = 0
         override suspend fun generateResponse(
             messages: List<ChatMessage>,
@@ -74,7 +78,7 @@ class AIChatCoreStabilityTest {
     fun concurrentDuplicateSendIsRejectedInsteadOfQueued() = runTest {
         val gate = CompletableDeferred<Unit>()
         var calls = 0
-        val provider = object : AIProvider {
+        val provider = object : NonStreamingTestProvider {
             override val name = "Blocking"
             override val isConfigured = true
             override suspend fun generateResponse(
@@ -106,7 +110,7 @@ class AIChatCoreStabilityTest {
     @Test
     fun clearInvalidatesLateResponseAndResetsTransientState() = runTest {
         val gate = CompletableDeferred<Unit>()
-        val provider = object : AIProvider {
+        val provider = object : NonStreamingTestProvider {
             override val name = "Blocking"
             override val isConfigured = true
             override suspend fun generateResponse(

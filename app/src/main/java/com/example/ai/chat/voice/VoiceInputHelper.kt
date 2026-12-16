@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.example.config.ReleaseFeatureFlags
 import java.lang.reflect.Proxy
 import java.util.Locale
 
@@ -50,7 +51,7 @@ class VoiceInputHelper(context: Context) {
 
     /** True when the phone has a usable speech recognition service. */
     fun isAvailable(): Boolean = try {
-        SpeechRecognizer.isRecognitionAvailable(appContext)
+        ReleaseFeatureFlags.AI_FEATURES_ENABLED && SpeechRecognizer.isRecognitionAvailable(appContext)
     } catch (e: Throwable) {
         false
     }
@@ -61,6 +62,7 @@ class VoiceInputHelper(context: Context) {
      * an empty transcript).
      */
     fun start(onResult: (String) -> Unit, onError: (String) -> Unit) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         if (isListening) return
         if (!isAvailable()) {
             onError("Voice feature is not available on this phone.")

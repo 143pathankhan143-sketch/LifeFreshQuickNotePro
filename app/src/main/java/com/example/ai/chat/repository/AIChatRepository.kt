@@ -1,6 +1,7 @@
 package com.example.ai.chat.repository
 
 import com.example.ai.chat.config.AIConfig
+import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.lead.LeadAction
 import com.example.ai.chat.lead.LeadActionParser
 import com.example.ai.chat.lead.ParsedLeadReply
@@ -145,6 +146,7 @@ class DefaultAIChatRepository(
     private var requestStartedAtMs = 0L
 
     override suspend fun sendMessage(text: String) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val trimmed = text.trim()
         if (trimmed.isBlank()) return
         val token = beginRequest() ?: return
@@ -167,6 +169,7 @@ class DefaultAIChatRepository(
     }
 
     override suspend fun retry() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val token = beginRequest() ?: return
         try {
             val messages = synchronized(stateLock) {
@@ -206,7 +209,7 @@ class DefaultAIChatRepository(
     }
 
     override fun restoreMessages(messages: List<ChatMessage>) {
-        if (messages.isEmpty()) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED || messages.isEmpty()) return
         synchronized(stateLock) {
             if (_uiState.value.messages.isNotEmpty()) return
             conversationGeneration++
@@ -280,7 +283,7 @@ class DefaultAIChatRepository(
 
     /** Agent Mode flag read; must never throw. */
     private fun isAgentModeOn(): Boolean = try {
-        AIConfig.isAgentMode
+        ReleaseFeatureFlags.AI_FEATURES_ENABLED && AIConfig.isAgentMode
     } catch (_: Throwable) {
         false
     }
@@ -297,6 +300,7 @@ class DefaultAIChatRepository(
      * Any failure degrades to an empty block - search must never break chat.
      */
     private suspend fun buildSearchContext(messages: List<ChatMessage>): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ""
         val userMessage = messages.lastOrNull { it.role == ChatRole.USER }?.content.orEmpty()
         if (userMessage.isBlank()) return ""
 
@@ -509,15 +513,15 @@ class DefaultAIChatRepository(
     }
 
     override fun setCrmSnapshotProvider(provider: (() -> String)?) {
-        crmSnapshotProvider = provider
+        crmSnapshotProvider = if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) provider else null
     }
 
     override fun setDirectActionHandler(handler: ((LeadAction) -> Unit)?) {
-        directActionHandler = handler
+        directActionHandler = if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) handler else null
     }
 
     override fun setAgentActionHandler(handler: ((LeadAction) -> Unit)?) {
-        agentActionHandler = handler
+        agentActionHandler = if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) handler else null
     }
 
     override fun dismissPendingLead() {
@@ -529,7 +533,7 @@ class DefaultAIChatRepository(
     }
 
     override fun addLocalAssistantMessage(content: String) {
-        if (content.isBlank()) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED || content.isBlank()) return
         synchronized(stateLock) {
             val message = ChatMessage(
                 role = ChatRole.ASSISTANT, content = content.trim(),

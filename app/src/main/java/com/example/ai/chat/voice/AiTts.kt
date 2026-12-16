@@ -1,5 +1,7 @@
 package com.example.ai.chat.voice
 
+import com.example.config.ReleaseFeatureFlags
+
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -111,6 +113,7 @@ object AiTts {
         (text.length * MS_PER_CHAR).coerceIn(MIN_ESTIMATE_MS, MAX_ESTIMATE_MS)
 
     fun ensure(context: Context) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         appContext = context.applicationContext
         if (engine != null) return
         synchronized(this) {
@@ -121,7 +124,7 @@ object AiTts {
 
     /** True while the device engine is speaking/queued for this app. */
     fun isSpeaking(): Boolean =
-        speaking || currentText != null || pendingText != null
+        ReleaseFeatureFlags.AI_FEATURES_ENABLED && (speaking || currentText != null || pendingText != null)
 
     /** Rebuilds the engine from scratch after a crash or a wedged engine. */
     private fun createEngine(context: Context) {
@@ -290,6 +293,10 @@ object AiTts {
         onFinished: (() -> Unit)? = null,
         onStarted: (() -> Unit)? = null
     ) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            onFinished?.invoke()
+            return
+        }
         ensure(context)
         val text = cleanForVoice(raw)
         if (text.isBlank()) {

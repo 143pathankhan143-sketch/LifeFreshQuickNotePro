@@ -50,7 +50,7 @@ class UICleanupTaskTest {
 
     @Test
     fun testAIFeaturesFlag() {
-        assertNotNull(BuildConfig.AI_FEATURES_ENABLED)
+        assertFalse(BuildConfig.AI_FEATURES_ENABLED)
     }
 
     @Test

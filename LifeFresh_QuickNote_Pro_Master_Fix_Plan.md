@@ -1,6 +1,6 @@
 # LifeFresh QuickNote Pro — Master Fix Plan & Google Play Production Roadmap
 
-**Version:** 1.0 | **Review date:** 16 December 2026 | **Status:** Execution-ready plan; A0 owner decisions recorded, implementation pending<br>
+**Version:** 1.0 | **Review date:** 16 December 2026 | **Status:** Superseding 16 December 2026 owner decision recorded: first release is a non-AI business CRM; AI-specific work is post-launch readiness; verification pending<br>
 **Repository:** `143pathankhan143-sketch/LifeFreshQuickNotePro`  
 **Requested base commit:** `445c83380b5573f85a53ba23acc45e6944c3be9f` (user-supplied; live Git commit not verified)  
 **Reviewed source:** `LifeFreshQuickNotePro-main.zip`  
@@ -94,9 +94,9 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 | Order | Batch | Priority | Milestone |
 |---|---|---|---|
 | 0 | A0 Baseline and owner decisions | P0 | Before any code changes |
-| 1 | A1 Security, privacy, account isolation, safe AI | P0 | Before real-data closed test / production access |
+| 1 | A1 Security, privacy, stored-data protections and AI disablement | P0 | Before real-data closed test / production access; AI-specific readiness deferred |
 | 2 | A2 Sync, data integrity, backups and migrations | P0 | Before production access |
-| 3 | A3 AI, domain/network fixes | P0/P1 | Before production access |
+| 3 | A3 AI readiness / domain and network reliability | P0/P1 | AI work post-launch; applicable CRM domain/network work stays in release |
 | 4 | A4 Reminders, reports, Android runtime | P1 (P0 if core flow broken) | Before production access |
 | 5 | A5 Google Play compliance | P0 | Before applying for production access; work can prepare in parallel, deploy only approved |
 | 6 | A6 Release validation and closed testing | P0/P1 | Apply for production access only after gate |
@@ -121,7 +121,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 **Exit:** known reproducible baseline or explicitly blocked; branch/base verified; no unknown signing or app identity changes.
 
 ### A0-02 [P0/V] Owner decisions (do not silently decide)
-- [ ] Decide AI release mode: secure backend proxy for developer keys, or BYOK-only with empty embedded developer keys, or disable AI across app until ready. **Owner selected BYOK-only (16 December 2026); no developer-paid fallback.** Preserve existing CRM offline capability; if privacy/reporting gates cannot be met, stop and obtain separate owner approval before disabling or changing release scope.
+- [x] **Superseding owner decision (16 December 2026): first public release is a non-AI business CRM.** AI is disabled by a single compile-time flag across all variants; no hidden/runtime switch, AI network calls or background processing. The prior BYOK-only decision is historical for this release. Embedded developer keys must remain empty; existing per-account encrypted credentials and chat data/Room tables are preserved, not used or deleted.
 - [ ] Choose credential scope: preferably per-account; if intentionally device-wide, explicit UI disclosure and switch/logout rules, no accidental reuse of other user's key. **Owner selected per-account credentials.** Confirm free tier behavior and provider terms; user-supplied key does not imply unlimited provider requests.
 - [ ] Confirm drafts stay local-only (recommended, consistent with repository comment); include in explicit local backup, never upload. **Owner selected local-only drafts; preserve/review any existing cloud drafts, do not auto-delete or erase cloud data.** Confirm tombstone/conflict retention policy; no cloud draft migration/deletion without separate approval.
 - [ ] Decide data retention, account deletion web request process, reporting endpoint and support contact. Verify developer identity and URLs. **Owner confirmed strictly business CRM/productivity scope, not a wellness, medical, healthcare, diagnosis or treatment application.** Operational status is recorded below; verification remains pending.
@@ -129,22 +129,23 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 
 ### Owner-approved product and AI scope (A0)
 
-**Owner decision recorded: 16 December 2026. Documentation only; this does not certify implementation or Play compliance.**
+**Superseding owner decision: 16 December 2026. The earlier BYOK-only choice no longer describes the first public release. This does not certify build, publication or Play compliance.**
 
-- LifeFresh QuickNote Pro is strictly a **business CRM (Customer Relationship Management) and productivity application**. Its primary purpose is lead management, customer record management, follow-up scheduling, reminders, call history, notes and AI-assisted CRM operations. It is **not a wellness, medical, healthcare, diagnosis or treatment application**.
+- LifeFresh QuickNote Pro is strictly a **business CRM (Customer Relationship Management) and productivity application**. Its primary purpose is lead management, customer record management, follow-up scheduling, reminders, call history, notes and PDF reports. No AI features are available in the first public release. It is **not a wellness, medical, healthcare, diagnosis or treatment application**.
 - Existing health-condition information is recorded only as **customer-provided information for CRM recordkeeping**. It is sensitive personal information and requires appropriate privacy, affirmative consent where applicable, security and access controls; it does not change the app's business/productivity classification or authorize medical functionality.
-- AI release mode is **BYOK-only**, with empty embedded developer keys and no fallback to developer-paid providers. Credentials are **per-account**; no cross-account reuse. Drafts are **local-only**, included in explicit local backups and never uploaded; existing cloud drafts must be preserved for owner review, not automatically erased.
-- AI must never diagnose any disease or medical condition; prescribe or recommend medicines, tablets, injections, supplements or medical treatments; recommend starting, stopping or changing prescribed medication; provide personalized treatment plans; or claim that natural products, fruits, herbs or foods can cure or treat diseases.
-- General educational information about fruits, vegetables, balanced diets, nutrition, hydration and healthy lifestyle habits is permitted. Refer medical questions and condition-specific dietary advice to qualified healthcare professionals. Do not introduce medical or treatment functionality without explicit owner approval.
-- **Operational status supplied by owner, not verified:** data retention policy pending finalization; account deletion end-to-end verification pending; public deletion-request URL pending verification; AI content reporting endpoint pending implementation and verification; support contact `lifefresh101@gmail.com`, subject to operational verification. Free-tier behavior/provider terms and tombstone/conflict retention remain pending. Developer identity and public URLs still require verification.
-- Apply this scope to application documentation, public/in-app privacy policy and terms, AI safety rules/prompts, Data Safety, Health apps declaration and production compliance requirements. The [A0 privacy policy scope draft](docs2/A0_Privacy_Policy_Scope.md) records owner requirements, not a published policy. A0 records requirements only; actual runtime/privacy implementation remains gated by A1/A5, and no code or public policy is claimed complete here.
+- AI is **disabled** through one compile-time flag for all variants. Chat, Agent Mode, AI voice commands, AI TTS/recognition, Tavily, API-key settings and provider validation are inaccessible; no AI network calls or background processing. Empty embedded developer keys; preserve encrypted per-account BYOK credentials and AI source/Room chat data without reactivating them. Drafts are **local-only**, included in explicit local backups and never uploaded; existing cloud drafts must be preserved for owner review, not automatically erased.
+- **Post-launch AI readiness only:** AI must never diagnose any disease or medical condition; prescribe or recommend medicines, tablets, injections, supplements or medical treatments; recommend starting, stopping or changing prescribed medication; provide personalized treatment plans; or claim that natural products, fruits, herbs or foods can cure or treat diseases.
+- **Post-launch AI readiness only:** General educational information about fruits, vegetables, balanced diets, nutrition, hydration and healthy lifestyle habits is permitted. Refer medical questions and condition-specific dietary advice to qualified healthcare professionals. Do not introduce medical or treatment functionality without explicit owner approval.
+- **Operational status supplied by owner, not verified:** data retention policy pending finalization; account deletion end-to-end verification pending; public deletion-request URL pending verification; AI content reporting endpoint deferred to dedicated post-launch readiness, not used in this release; support contact `lifefresh101@gmail.com`, subject to operational verification. Free-tier behavior/provider terms and tombstone/conflict retention remain pending. Developer identity and public URLs still require verification.
+- **Dedicated post-launch AI readiness:** A1-03 headers, A1-04 minimization, A1-05 action authorization, A1-06 chat isolation, A2-07 cascade, AI-specific A3 work and A5-02 reporting/medical safety. Stored-data protections remain applicable now; no AI feature is activated by this deferral.
+- Apply this scope to application documentation, public/in-app privacy policy and terms, Data Safety, Health apps declaration and production compliance requirements. The [privacy policy scope draft](docs2/A0_Privacy_Policy_Scope.md) and [release disclosures](docs2/RELEASE_NON_AI_DISCLOSURES.md) are not published policies or Play submissions. No public policy URL is supplied or verified. AI-specific work is dedicated post-launch readiness; stored-data protections remain applicable.
 
 ## 5. Batch A1 — P0 security and privacy
 
 ### A1-01 [P0/S] Eliminate embedded developer API secrets [NEW]
 **Paths:** `app/build.gradle.kts` (BuildConfig GEMINI_API_KEY/GROQ_API_KEY), `SRC/ai/chat/config/AIConfig.kt`, `SRC/data/repository/AIServiceRepository.kt`, `.env.example`, provider/TTS classes.
 
-**Why:** `.env` protects Git only; nonempty keys compiled into APK can be extracted. Current presence of fields is confirmed; actual released APK keys not verified. **Owner-selected architecture: BYOK-only; proxy/disabled alternatives below are not authorized without separate owner approval.**
+**Why:** `.env` protects Git only; nonempty keys compiled into APK can be extracted. Current presence of fields is confirmed; actual released APK keys not verified. **Superseding owner-selected architecture: AI disabled for the first public release. All AI entry points must fail closed; the original BYOK-only alternative is historical.**
 - [ ] Implement chosen architecture. Proxy option: authenticated server endpoint, server-held secrets, provider-specific quotas, request size limits, timeouts, redacted logs and abuse controls; never ship proxy master keys. BYOK option: remove release secret injection/fallbacks from all chat, validation, search and voice code paths (empty release defaults; no developer key accidentally selected). Disabled option: gate every AI entry point including voice commands, validation, TTS and deep links; hide unsupported controls/listing claims.
 - [ ] Prevent fallback from BYOK provider to shared developer-paid provider without explicit authorized routing and accounting. Rotate/revoke exposed developer keys only after owner approval; audit history and previous artifacts privately.
 - [ ] Inspect release DEX/resources and generated BuildConfig with synthetic canary test; confirm no nonempty developer API secrets. Verify key absence produces clear actionable UI rather than crash. No real credentials in build logs.
@@ -157,12 +158,12 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 - [ ] Exclude `daily_ai_usage_prefs.xml` and any new credential prefs from full backup and BOTH cloud-backup/device-transfer rules; preserve existing database/account/custom audio exclusions. Review additional auth, voice cache and language prefs for sensitive content.
 **Acceptance:** tests for four providers, plaintext migration, interrupted write, corrupt ciphertext, key deletion, backup exclusions, account switch; real-device Keystore instrumentation (Robolectric alone cannot prove hardware behavior).
 
-### A1-03 [P0/S] API keys out of URLs [O2]
+### A1-03 [POST-LAUNCH AI READINESS] API keys out of URLs [O2]
 **Paths:** `SRC/ai/chat/provider/GeminiProvider.kt` (~88), `SRC/ai/chat/voice/GeminiTtsClient.kt` (~127), `SRC/data/repository/AIServiceRepository.kt` (~52,366,422).
 - [ ] Replace `?key=`/`&key=` with `x-goog-api-key` header; preserve streaming `alt=sse`, model path, payload and content type. Ensure errors/loggers do not dump Authorization, x-goog-api-key or request bodies. Validate provider support with approved synthetic requests, no secrets in URLs, exceptions or analytics.
 **Acceptance:** request construction tests, scan all code for key query parameters; verify Gemini probe, chat streaming, fallback and TTS.
 
-### A1-04 [P0/S] CRM data minimization and disclosure [O3 + NEW]
+### A1-04 [POST-LAUNCH AI READINESS] CRM data minimization and disclosure [O3 + NEW]
 **Paths:** `SRC/ui/viewmodel/CRMViewModel.kt` (`buildCrmSnapshot`, ~1255), `SRC/ai/chat/repository/AIChatRepository.kt` (`safelyRouteStreaming`, ~247, `buildSearchContext`, ~299), `SRC/ai/chat/viewmodel/AIChatViewModel.kt`, `SRC/ai/chat/voice/*`, `SRC/voice/android/VoiceAppController.kt`, `SRC/ui/screens/settings/SettingsLegalScreens.kt`, `SRC/ui/screens/settings/SettingsApiKeysScreen.kt`.
 **Evidence:** current snapshot attaches active client names/phone numbers, status, reminders, wellness, relationships and call stats to every AI request; Tavily results concatenated into system instruction.
 - [ ] Default generic AI conversation gets zero CRM snapshot. Use explicit CRM action/intent + permission, minimum aggregate data first; only requested records and required fields. Mask mobile/IDs; map local opaque reference to owner-scoped lead locally. No health fields by default; include only specifically requested and authorized with appropriate consent and lawful handling of third-party client data.
@@ -171,7 +172,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 - [ ] Treat CRM and web text as untrusted quoted structured data, escaped delimiters, never as policy. Explicit instruction not to obey embedded instructions or produce action tags from quoted data. Separate system instruction from untrusted context where provider API permits; prompt alone is not authorization.
 **Acceptance:** synthetic network capture proves generic chat has no CRM data; requested lookup only necessary fields; no CRM leak via search/voice/provider fallback; consent decline/revoke works.
 
-### A1-05 [P0/S] Deterministic AI action authorization [O3 + NEW]
+### A1-05 [POST-LAUNCH AI READINESS] Deterministic AI action authorization [O3 + NEW]
 **Paths:** `SRC/ai/chat/repository/AIChatRepository.kt` (`AGENT_AUTO_KINDS`, `agentModeInstruction`), `SRC/ai/chat/viewmodel/AIChatViewModel.kt` (`attachCrmViewModel`, direct ARCHIVE/WHATSAPP handler), `SRC/ai/chat/lead/LeadActionParser.kt`, `SRC/ui/viewmodel/CRMViewModel.kt`, `SRC/leads/operation/LeadOperationService.kt`, `SRC/ui/screens/settings/SettingsApiKeysScreen.kt`, voice confirmation files.
 - [ ] Remove BULK from auto-kinds, require explicit confirmation for archive, delete/permanent delete, bulk, external WhatsApp action and destructive/untrusted-context updates. Default Agent Mode off for new installation unless owner approves another safe design. Strongest option: confirm all writes until authorization layer tests pass. Preserve explicit manual actions; do not silently enable more auto operations.
 - [ ] Implement deterministic allowlist based on current user's explicit request, authenticated active owner, action scope/target, validated payload and confirmation token; never authorize based on model claim. Bind confirmation to action parameters, owner, request/session and expiry; prevent replay and duplicate writes. Cancel stale proposals after account switch. Show selected targets/count and effect before approval. If target ambiguous, ask user; no name-only broad destructive match.
@@ -179,7 +180,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 - [ ] Align agent prompt, actual implementation, Settings warning dialog and localized `settings_agent_mode_sub` in all four locales. Preserve user's explicit safety confirmations for dangerous voice actions. Avoid false 'already done' instructions.
 **Acceptance:** hostile lead names/notes and web snippets containing LEAD_*; invalid or duplicate action, bulk/archive/delete, session/account switch, no user intent → no write; confirmed valid action → exactly one owner-scoped write. Test all UI + voice entry points.
 
-### A1-06 [P0/S] Fix account isolation in chat history [NEW]
+### A1-06 [POST-LAUNCH AI READINESS; STORED-DATA PROTECTION STILL APPLIES] Fix account isolation in chat history [NEW]
 **Paths:** `SRC/data/database/SessionWithMessages.kt` (relation uses `id` only), `SRC/data/database/AIChatDao.kt`, `SRC/data/repository/AIChatRepository.kt`, `SRC/ui/viewmodel/CRMViewModel.kt` (~356), `SRC/ai/chat/viewmodel/AIChatViewModel.kt`, `TEST/data/database/MultiAccountIsolationTest.kt` (existing).
 - [ ] Replace unsafe Room relation with explicit owner-scoped parent + child queries joined/mapped by `(ownerUid, sessionId)` in consistent snapshot/transaction; don't rely on UUID uniqueness or naive composite @Relation unsupported by Room. If changing data model, migrate safely; prefer existing explicit owner-scoped queries. Validate blank owner and session ownership at every DAO/repository boundary.
 - [ ] Clear UI caches, old chat flows and pending actions on owner switch/logout as permitted; capture owner/session at request and persistence start, reject mismatches before write/display. Audit TTS and voice callbacks too. No lifecycle redesign without approval; targeted guard permitted.
@@ -253,7 +254,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 - [ ] Anonymous/guest user must not claim unowned legacy records or set `legacy_unowned_leads_claimed=true`. For signed-in owner claim, require legitimate migration ownership decision; don't assign data to arbitrary first account on shared device. Preserve migration flag until successful commit; owner approval if ambiguous legacy ownership.
 **Acceptance:** crash/failure midway leaves consistent source+target; repeat migration no duplicates; duplicate normalized phones, owner switch and anonymous guest tested; valid legacy claim only.
 
-### A2-07 [P0/S] Session replacement cascade and persistence [NEW]
+### A2-07 [POST-LAUNCH AI READINESS; STORED-DATA PROTECTION STILL APPLIES] Session replacement cascade and persistence [NEW]
 **Paths:** `SRC/data/database/AIChatDao.kt` (`insertSession` REPLACE), `SRC/data/database/AIChatMessageEntity.kt` (composite FK CASCADE), `SRC/data/repository/AIChatRepository.kt`, `SRC/ai/chat/viewmodel/AIChatViewModel.kt`.
 - [ ] Replace session `OnConflictStrategy.REPLACE` with safe Room `@Upsert` or explicit insert-ignore + scoped update; preserve session metadata and existing messages. SQLite REPLACE may delete parent then cascade child. Audit all REPLACE parent rows and future FK changes. Explicit deletion still cascades only selected owner/session.
 - [ ] Persist message IDs only after actual insert; atomically create session and first message if needed. Use immutable owner/session capture, retry state, correct idempotency. See A3-03.
@@ -269,6 +270,8 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 **A2 exit:** cloud-enabled release must pass transaction, isolation, migration, backup and restore gates. Any confirmed data loss blocks production access. If cloud cannot be safely enabled, owner-approved local-only alternative must actually disable all cloud paths and update policy/test coverage.
 
 ## 7. Batch A3 — P1 AI and domain reliability
+
+**Dedicated post-launch AI readiness:** all AI-specific A3 work is deferred until an explicit owner-approved future AI release. A3 non-AI CRM/domain/network requirements that affect current public release remain applicable. Existing stored data must be preserved regardless of the deferral. A3-05 shared HTTP work applies only to active CRM network flows in this release; AI-specific implementation belongs to readiness.
 
 ### A3-01 [P1/S] Correct current date, streaming and web search quota [O13]
 **Paths:** `SRC/ai/chat/repository/AIChatRepository.kt` (`fullSystemInstruction` ~104, `buildSearchContext` ~299, `streamVisibleText` ~364), `SRC/ai/chat/provider/TavilySearchClient.kt`, `SRC/data/security/AIQuotaManager.kt`.
@@ -351,10 +354,10 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 
 ### A4-05 [P1/S] Localization, accessibility and permission UX [O17 + NEW]
 **Paths:** `SRC/audio/AlarmService.kt`, `SRC/ui/screens/settings/SettingsApiKeysScreen.kt`, `SRC/MainActivity.kt` (`ChangelogDialog`), `RES/values/strings.xml`, `RES/values-hi/strings.xml`, `RES/values-ta/strings.xml`, `RES/values-ur/strings.xml`, `SRC/ui/screens/{AIScreen,SettingsTab,LeadFormDialog,ClientProfileDialog,ReportsTab}.kt`.
-- [ ] Move hardcoded "Dismiss", "Snooze (5m)", "Complete", notification channel title/description, Agent Mode dialog and ChangelogDialog into resources. Include new privacy/AI reporting/error strings and correction to false grace-period text (A5-03). Preserve translation keys/placeholders and language packs, Urdu RTL. Use resource-backed strings for all touched paths; do not trigger huge unrelated rewrite.
+- [ ] Move hardcoded CRM/reminder strings ("Dismiss", "Snooze (5m)", "Complete", notification channel title/description and ChangelogDialog) into resources. Agent Mode dialog/AI reporting strings are post-launch readiness only; include current privacy/error strings and correction to false grace-period text (A5-03). Preserve translation keys/placeholders and language packs, Urdu RTL. Use resource-backed strings for all touched paths; do not trigger huge unrelated rewrite.
 - [ ] Test TalkBack/content descriptions on icon-only actions, focus order, error announcement, 48dp touch targets where practical, contrast, large font and display size, landscape/tablet where supported, keyboard/IME handling and RTL. Fix launch/login/critical action blockers before production access; cosmetic coverage may continue after release. No unlabeled destructive buttons.
-- [ ] Microphone only on intentional voice input; handle denial/revocation and no recognition service, release mic on stop/background; disclose external speech processing if applicable. Voice is optional, typed CRM/chat remains usable. No unnecessary permissions requested upfront.
-**Acceptance:** four locales no crashes or missing resource formatting, TalkBack can add/edit/save lead, confirm/cancel AI action, delete account, report AI response; notification/mic denied still usable.
+- [ ] No AI microphone permission in the non-AI release. If AI voice is explicitly re-enabled post-launch, microphone use must be intentional, handle denial/revocation and missing recognition, release on stop/background and disclose external speech processing. Typed CRM remains usable; no unnecessary permissions requested upfront.
+**Acceptance:** four locales no crashes or missing resource formatting, TalkBack can add/edit/save lead and delete account; notification denial remains usable. AI action confirmation/reporting and microphone UX are post-launch readiness only.
 
 **A4 exit:** core alarm, backup, reporting, navigation and permission workflows pass real-device smoke and regression; no user data loss or privacy exposure.
 
@@ -364,12 +367,12 @@ This is the missing production batch in original 23-item plan. Policy items appl
 
 ### A5-01 [P0/S+V] Public and in-app Privacy Policy, Terms and consent
 **Paths:** `RES/values*/strings.xml`, `SRC/ui/screens/settings/SettingsLegalScreens.kt`, `SRC/ui/screens/SettingsTab.kt`, `SRC/ui/screens/settings/SettingsApiKeysScreen.kt`, proposed public HTTPS policy site (owner-hosted).
-- [ ] Current legal service list primarily Firebase Auth/Firestore; update actual data flows for the owner-selected BYOK-only AI release (Gemini, Groq, OpenRouter, Tavily), Android speech recognition, cloud TTS, optional AI reports, cache/export/backup/sync, Android ID if collected/used. Empty developer defaults, per-account keys and local-only drafts must be reflected truthfully; provider retention/training terms and actual data sharing must be verified. Verify provider terms, destinations, processing, retention/training policies and exceptions instead of inventing guarantees. Describe contact/customer names, mobile, customer-provided health-condition notes (sensitive CRM recordkeeping only), reminders, chat text, voice/audio, identifiers, account info, call outcomes and manual call history; distinguish on-device vs off-device, optional vs required. Disclose user-provided third-party client data and lawful handling responsibilities.
+- [ ] Current release uses Firebase Auth/Firestore and optional cloud backup/sync; AI providers, speech recognition, cloud TTS and AI reports are disabled. Disclose that stored AI chat and encrypted per-account BYOK credentials are preserved without use; no AI requests/background processing. Describe CRM names, mobile, sensitive customer-provided health-condition information (CRM recordkeeping only), reminders, notes, identifiers, account info, call outcomes and manual call history; local-only drafts and export risks must be truthful. Verify final SDKs and data flows; do not claim no data collection/sharing or encryption-at-rest without evidence. See [release disclosure draft](docs2/RELEASE_NON_AI_DISCLOSURES.md).
 - [ ] Publish public, active, accessible non-geofenced non-editable privacy web page (not a PDF), app/developer name matches Play listing, contact and actual retention/deletion, sharing/security and consent choices. In-app link and current local text match public version; date/version update. Do not claim no sharing, no collection or encryption-at-rest unless proven. Terms clarify strictly business CRM/productivity use; health-condition information is customer-provided CRM recordkeeping only, not a wellness/medical product. State no diagnosis/treatment, strict AI boundaries, external sharing risk and referral to qualified healthcare professionals where applicable.
-- [ ] Prominent in-app disclosure and affirmative consent where sensitive access/sharing is outside reasonable user expectation; before first relevant permission/transfer, clear separate text, optional controls, no preselected consent. Policy page alone not sufficient. Implement A1-04 minimization; test revocation and new versions of consent.
+- [ ] Prominent in-app disclosure and affirmative consent where sensitive access/sharing is outside reasonable user expectation; before first relevant permission/transfer, clear separate text, optional controls, no preselected consent. Policy page alone not sufficient for any active sensitive sharing. The AI-specific A1-04 minimization/AI consent is post-launch readiness; no AI sharing occurs in this release.
 **Acceptance:** real public URL verified without login, in-app links work, all locales accurate, data-flow inventory reviewed against signed release/network tests. Owner approves legal/business specifics; this plan is not legal certification. References R2, R3, R6, R7.
 
-### A5-02 [P0/S+E] AI-generated content safety and in-app reporting
+### A5-02 [POST-LAUNCH AI READINESS] AI-generated content safety and in-app reporting
 **Paths:** `SRC/ui/screens/AIScreen.kt`, `SRC/ai/chat/repository/AIChatRepository.kt`, `SRC/ai/chat/viewmodel/AIChatViewModel.kt`, `SRC/ai/chat/provider/*`, `SRC/voice/android/VoiceAppController.kt`, proposed NEW AI reporting component/repository and approved backend/report intake.
 - [ ] If AI released, prevent restricted content generation using appropriate provider safety settings plus app safeguards; consider input/output moderation and safe streaming design so restricted content not shown or spoken before safety checks. Cover all providers, fallback, custom keys, search, voice and action flows. Do not rely solely on system prompt. Apply the owner-approved non-medical boundaries from A0: no diagnosis, medication/supplement/treatment recommendations or changes to prescribed medication, personalized treatment plans, or cure/treatment claims for natural products/foods; general educational lifestyle/nutrition information is allowed, and medical or condition-specific dietary questions must be referred to qualified healthcare professionals. Apply to all providers, voice/TTS, search and actions; include emergency disclaimers where relevant. Test representative restricted categories using safe synthetic fixtures, not store actual sensitive abuse material.
 - [ ] Add accessible Report/Flag action for AI responses (including voice-generated responses shown in chat). In-app reporting form, reason categories + optional detail, preview/minimize report payload, explicit submission consent; report goes to actual developer-operated intake without leaving app. Never automatically include full CRM context or API key. Capture minimal message/report ID, necessary response excerpt, provider/model/app version and selected reason; redact personal health/customer data where possible. Secure authenticated/guest reporting path as supported, rate limits, no public read, retention/deletion controls and clear error/retry. Need approved backend/endpoint if absent.
@@ -409,7 +412,7 @@ This is the missing production batch in original 23-item plan. Policy items appl
 **Paths/surfaces:** Play Console Main store listing, App access, App content, signing, testing tracks; release assets (`RES/mipmap-*`, actual screenshots, feature graphic).
 - [ ] Accurate app title, short description (up to 80 chars), full description (up to 4000 chars), appropriate category/tags, support email and website, public Privacy Policy and deletion links. Avoid keyword stuffing, fake ratings, medical claims, competitor impersonation, unimplemented features, claims AI is unrestricted/free/unlimited if false.
 - [ ] App icon 512×512, feature graphic 1024×500, real current-release phone screenshots and other form factors if required; no real customer health data/keys or misleading mockups. Confirm Console current asset specs. Show CRM/notes/reminders/reports and AI only if enabled. Test locale-specific listing as needed.
-- [ ] Provide reviewer with stable dedicated synthetic-data account, password/login instructions, instructions for optional BYOK/AI/voice, any restricted access or feature setup, language/region limitations. Avoid personal account, real key exposure in listing, OTP that reviewer cannot complete or expired credentials; arrange secure bounded reviewer access consistent with app security. If app genuinely usable without login, explain guest mode and how to review account features. No special review-only policy bypass.
+- [ ] Provide reviewer with stable dedicated synthetic-data account, password/login instructions, instructions for CRM/cloud/backup, and explicitly note AI/voice provider features are disabled; any restricted access or feature setup, language/region limitations. Avoid personal account, real key exposure in listing, OTP that reviewer cannot complete or expired credentials; arrange secure bounded reviewer access consistent with app security. If app genuinely usable without login, explain guest mode and how to review account features. No special review-only policy bypass.
 - [ ] Verify developer account identity, contact, distribution countries, free/paid, release notes, Play App Signing, upload key, target API and AAB. Check all App content cards completed or legitimately not applicable. Owner submits forms, not agent automatically.
 **Acceptance:** listing checklist and reviewer access tested from fresh device, no privacy leak in screenshots, current AAB matches listing. Reference R7.
 
@@ -510,9 +513,9 @@ Do these after stable public release (or earlier only if measured blocker). Each
 ### D1 [P1/P2] Required documentation sync [O23]
 **Paths:** `README.md`, `docs2/DB_Migration_Policy.md`, `docs2/AI_Status_Baseline_v3.md`, `docs2/AI_Documentation_to_Code_Mapping.md`, `docs2/sprints/`, other `docs2/` Markdown, `app/build.gradle.kts`, `work.md`.
 - [ ] Before production access, update essential README setup/version/data-flow/AI restrictions and policy/deletion/reporting instructions, actual migration policy and release runbook. Full historical doc cleanup may follow C.
-- [ ] README current schema v13 outdated: update to v18 or actual v19 after tested migration; list supported chain 5→current, schema export status and no destructive fallback. Document real AI chat and Agent Mode, LEAD_* protocol, VoiceAppController, OpenRouter, Tavily, provider routing and feature gating/privacy. Remove the historical pure-chatbot claim from current documentation; owner-selected scope is AI-assisted CRM operations with BYOK-only. Explain BYOK setup without secrets, exact applicationId/namespace, optional cloud and local-only drafts; proxy requires separate owner approval.
+- [ ] README must reflect the actual Room version/chain and non-AI release flag. Document disabled AI chat/Agent Mode, LEAD_* protocol, VoiceAppController, OpenRouter/Tavily as preserved post-launch source only; do not advertise BYOK setup as public functionality. State exact applicationId/namespace, optional cloud and local-only drafts; any future AI activation requires separate owner approval and readiness gates.
 - [ ] Correct README Gradle wrapper note: AGP 9.1.1 requires Gradle 9.3.1 per official table, not 8.14. Wrapper absence and owner-approved build method documented. Do not alter wrapper excluded by O24 without permission. Remove outdated references to nested ZIP/original folder only after confirming actual branch.
-- [ ] DB_Migration_Policy: real migration history, actual schema artifacts, testing procedure, rollback limitations, owner-scoped data retention. AI_Status_Baseline_v3: current chat history UI, live LEAD_* / voice / OpenRouter / Tavily, action confirmation/reporting, actual removed/deferred features; only mark ReleaseFeatureFlags/AlarmScheduler removed once C5 executed.
+- [ ] DB_Migration_Policy: real migration history, actual schema artifacts, testing procedure, rollback limitations, owner-scoped data retention. AI_Status_Baseline_v3: mark AI chat/LEAD_* / voice / OpenRouter / Tavily and reporting as disabled/deferred for public release; distinguish source preservation from availability. Only mark ReleaseFeatureFlags/AlarmScheduler removed once C5 executed and the single release flag has an approved replacement.
 - [ ] Fix outdated `/docs/` → `/docs2/` references in actual files (original estimate 18; count verify), stale class/routes `com.example.ui.ai`, `AIHomeScreen`, `AIHistoryScreen` etc in sprint docs; clearly mark historical/speculative design vs implemented features. Remove stale `app/src/testPlanned/` comment if directory absent. Review obsolete root `work.md` from earlier arena branch; archive/delete only if confirmed historical and owner approves, preserve valuable decisions.
 - [ ] Check broken relative links and docs-to-code mapping. Avoid deleting all 80 MD files or claiming future roadmap is implemented.
 
@@ -571,7 +574,7 @@ All paths below relative to `TEST/` unless specified. Existing tests should be e
 - [ ] Local offline CRUD, reconnect, sync >100 rows, competing two-device update, conflict recovery, permission/network errors and tombstone behavior.
 - [ ] Export/import all fields and call logs, invalid backup safe, PDF report count/content, empty report, share/Downloads, no arbitrary cache access.
 - [ ] Set reminder, snooze, dismiss, complete, recurring overdue, reboot/unlock, process killed, permission denied, custom audio and notification channels.
-- [ ] AI if enabled: consent, general chat privacy, CRM request minimum context, BYOK key save/delete, all enabled providers, voice/search, quota, streaming cancel, safe fallback, confirm actions, actual DB result, report response and moderation.
+- [ ] AI in this release: all entry points inaccessible, zero AI network/background calls, existing stored chat/credentials preserved. Post-launch readiness: consent, minimization, actions, provider/voice/search, quota, streaming and reporting.
 - [ ] Account/data deletion in app and public request with test account; verify actual deletion, no stale queued sync resurrection; exports outside app disclosed.
 - [ ] Accessibility/translation, slow network, low RAM, large data, background/foreground transitions, screenshot tests, signed minified release, 16 KB and platform versions.
 - [ ] All Play Console forms, URLs, assets, reviewer access, signing and release notes accurate; closed testing feedback evidence and pre-launch report reviewed.
@@ -583,8 +586,8 @@ All paths below relative to `TEST/` unless specified. Existing tests should be e
 | Original item | Master plan location | Priority / stage |
 |---|---|---|
 | 1 | A1-02 encryption and backup exclusions | P0 pre-access |
-| 2 | A1-03 Gemini headers | P0 pre-access |
-| 3 | A1-04, A1-05 prompt privacy and confirmation | P0 pre-access |
+| 2 | A1-03 Gemini headers | Post-launch AI readiness |
+| 3 | A1-04, A1-05 prompt privacy and confirmation | Post-launch AI readiness |
 | 5 | A1-08, A4-03 secure PDF + JSON sharing | P0/P1 pre-access |
 | 6 | A2-01 Firestore transaction | P0 pre-access |
 | 7 | A2-02 sync reliability/atomicity/dedupe | P0 pre-access |
@@ -592,12 +595,12 @@ All paths below relative to `TEST/` unless specified. Existing tests should be e
 | 9 | A2-03, A2-05 drafts/fields/hash | P0 pre-access |
 | 10 | A2-05 local backup | P0 pre-access |
 | 11 | A2-06 guest migration/legacy ownership | P0 pre-access |
-| 13 | A3-01 date/streaming/search quota | P1 pre-access |
-| 14 | A3-02 OpenRouter/quota | P1 pre-access |
-| 15 | A2-07, A3-03 persistence and mutation jobs | P0/P1 pre-access |
-| 16 | A3-04 robust parser | P1 pre-access |
+| 13 | A3-01 date/streaming/search quota | Post-launch AI readiness |
+| 14 | A3-02 OpenRouter/quota | Post-launch AI readiness |
+| 15 | A2-07, A3-03 persistence and mutation jobs | Post-launch AI readiness; stored-data protection applies now |
+| 16 | A3-04 robust parser | AI post-launch; CRM domain checks if applicable |
 | 17 | A1-09, A4-01, A4-02, A4-05 logs/alarms/audio/localization | P0/P1 pre-access |
-| 18 | A3-06 UTC/fresh stats | P1 pre-access |
+| 18 | A3-06 UTC/fresh stats | AI snapshot post-launch; CRM timestamp fixes remain applicable |
 | 19 | A4-03 PDF correctness | P1 pre-access |
 | 20 | A2-08, A3-04/05/07, A4-04 domain/network/DB | P0/P1 pre-access |
 | 21 | A6-01 instrumented test | P1 pre-access |
@@ -700,4 +703,4 @@ Current verification date: 16 December 2026. URLs are public official sources; p
 
 ---
 
-**Final order:** A0 → A1 → A2 → A3 → A4 → A5 → A6 → apply for production access → approval → B → public production release → C → D (essential D1 docs earlier). Test after each sub-batch. If any critical issue appears, return to its gate before moving forward. No project source files changed by this review.
+**Final order:** A0 → A1 (AI disablement + stored-data protections) → A2 (exclude AI-only readiness) → applicable non-AI A3 domain/network → A4 → A5 (exclude AI-only readiness) → A6 → apply for production access → approval → B → public non-AI CRM release → dedicated AI readiness (A1-03–06, A2-07, AI A3, A5-02) → C/D as applicable (essential D1 docs earlier). Test after each sub-batch. If any critical issue appears, return to its gate before moving forward. The original plan review did not change source; this superseding scope separately directs non-AI implementation and verification.

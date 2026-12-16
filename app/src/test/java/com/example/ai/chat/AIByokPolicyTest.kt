@@ -59,19 +59,17 @@ class AIByokPolicyTest {
     }
 
     @Test
-    fun onlyTheMatchingUserProviderSuppliesItsKey() {
-        AIConfig.customGeminiApiKeyProvider = { "  synthetic-gemini  " }
-        AIConfig.customGroqApiKeyProvider = { "  synthetic-groq  " }
-        AIConfig.customOpenRouterApiKeyProvider = { "  synthetic-openrouter  " }
-        AIConfig.customTavilyApiKeyProvider = { "  synthetic-tavily  " }
-        assertEquals("synthetic-gemini", AIConfig.geminiApiKey)
-        assertEquals("synthetic-groq", AIConfig.groqApiKey)
-        assertEquals("synthetic-openrouter", AIConfig.openrouterApiKey)
-        assertEquals("synthetic-tavily", AIConfig.tavilyApiKey)
-
-        AIConfig.customGeminiApiKeyProvider = { " " }
+    fun disabledReleaseNeverInvokesUserProviderCallbacks() {
+        var reads = 0
+        AIConfig.customGeminiApiKeyProvider = { reads++; "synthetic-gemini" }
+        AIConfig.customGroqApiKeyProvider = { reads++; "synthetic-groq" }
+        AIConfig.customOpenRouterApiKeyProvider = { reads++; "synthetic-openrouter" }
+        AIConfig.customTavilyApiKeyProvider = { reads++; "synthetic-tavily" }
         assertEquals("", AIConfig.geminiApiKey)
-        assertEquals("synthetic-groq", AIConfig.groqApiKey)
+        assertEquals("", AIConfig.groqApiKey)
+        assertEquals("", AIConfig.openrouterApiKey)
+        assertEquals("", AIConfig.tavilyApiKey)
+        assertEquals(0, reads)
     }
 
     @Test

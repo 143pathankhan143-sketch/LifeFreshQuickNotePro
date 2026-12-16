@@ -52,19 +52,19 @@ class AIQuotaManagerTest {
         assertEquals(20, AIQuotaManager.getRemainingQuota(context))
         assertFalse(AIQuotaManager.canExecuteAI(context))
         AIQuotaManager.incrementUsage(context)
-        assertEquals(19, AIQuotaManager.getRemainingQuota(context))
+        assertEquals(20, AIQuotaManager.getRemainingQuota(context))
         assertFalse(AIQuotaManager.canExecuteAI(context))
     }
 
     @Test
-    fun `custom BYOK Gemini key enables AI without a developer quota`() {
+    fun `custom BYOK Gemini key stays stored but cannot enable AI in public release`() {
         repeat(20) { AIQuotaManager.incrementUsage(context) }
         assertFalse(AIQuotaManager.canExecuteAI(context))
         AIQuotaManager.saveCustomGeminiKey(context, "synthetic-gemini")
         assertTrue(AIQuotaManager.hasChatProviderKey(context))
-        assertTrue(AIQuotaManager.isUnlimited(context))
+        assertFalse(AIQuotaManager.isUnlimited(context))
         assertEquals("synthetic-gemini", AIQuotaManager.getCustomGeminiKey(context))
-        assertTrue(AIQuotaManager.canExecuteAI(context))
+        assertFalse(AIQuotaManager.canExecuteAI(context))
 
         AIQuotaManager.saveCustomGeminiKey(context, null)
         assertFalse(AIQuotaManager.hasChatProviderKey(context))
@@ -74,20 +74,20 @@ class AIQuotaManagerTest {
     }
 
     @Test
-    fun `Groq and OpenRouter each enable AI but Tavily alone does not`() {
+    fun `Groq and OpenRouter keys stay stored but Tavily alone is not a chat key`() {
         AIQuotaManager.saveCustomTavilyKey(context, "synthetic-tavily")
         assertFalse(AIQuotaManager.hasChatProviderKey(context))
         assertFalse(AIQuotaManager.canExecuteAI(context))
 
         AIQuotaManager.saveCustomOpenRouterKey(context, "synthetic-openrouter")
         assertTrue(AIQuotaManager.hasChatProviderKey(context))
-        assertTrue(AIQuotaManager.canExecuteAI(context))
+        assertFalse(AIQuotaManager.canExecuteAI(context))
         AIQuotaManager.saveCustomOpenRouterKey(context, null)
         assertFalse(AIQuotaManager.canExecuteAI(context))
 
         AIQuotaManager.saveCustomGroqKey(context, "synthetic-groq")
         assertTrue(AIQuotaManager.hasChatProviderKey(context))
-        assertTrue(AIQuotaManager.canExecuteAI(context))
+        assertFalse(AIQuotaManager.canExecuteAI(context))
     }
 
     @Test
@@ -118,6 +118,6 @@ class AIQuotaManagerTest {
         val repo = com.example.data.repository.AIServiceRepository()
         val result = repo.testGeminiKey("   ")
         assertTrue(result.isFailure)
-        assertEquals("API Key cannot be empty.", result.exceptionOrNull()?.message)
+        assertEquals(com.example.config.ReleaseFeatureFlags.AI_DISABLED_MESSAGE, result.exceptionOrNull()?.message)
     }
 }

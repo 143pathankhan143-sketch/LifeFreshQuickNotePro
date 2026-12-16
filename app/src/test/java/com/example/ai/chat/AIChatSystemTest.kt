@@ -51,7 +51,7 @@ class AIChatSystemTest {
         var responseText: String = "Test response",
         var errorMessage: String = "Service unavailable",
         var isRateLimitOrTimeout: Boolean = false
-    ) : AIProvider {
+    ) : NonStreamingTestProvider {
         var callCount = 0
         var lastReceivedMessages: List<ChatMessage> = emptyList()
 
@@ -76,6 +76,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRouter_primaryGroqSuccess() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "Hello from Groq!")
         val gemini = FakeProvider(name = "Gemini", shouldSucceed = true, responseText = "Hello from Gemini!")
 
@@ -93,6 +94,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRouter_groqFails_fallbackToGemini() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = false, errorMessage = "Groq rate limit exceeded", isRateLimitOrTimeout = true)
         val gemini = FakeProvider(name = "Gemini", shouldSucceed = true, responseText = "Hello from Gemini Fallback!")
 
@@ -110,6 +112,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRouter_allProvidersFail_returnsFriendlyMessage() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = false, errorMessage = "Groq timeout")
         val gemini = FakeProvider(name = "Gemini", shouldSucceed = false, errorMessage = "Gemini unavailable")
 
@@ -124,6 +127,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRouter_unconfiguredProviders_returnsHelpfulSetupMessage() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", isConfigured = false, shouldSucceed = false)
         val gemini = FakeProvider(name = "Gemini", isConfigured = false, shouldSucceed = false)
 
@@ -138,6 +142,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRepository_multiTurnConversationContext() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "Hi there! How can I assist you with your day?")
         val router = AIProviderRouter(listOf(groq))
         val repository = DefaultAIChatRepository(router = router)
@@ -168,6 +173,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRepository_preventsBlankMessageAndDuplicateSend() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "Sure!")
         val router = AIProviderRouter(listOf(groq))
         val repository = DefaultAIChatRepository(router = router)
@@ -179,6 +185,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRepository_retryMechanism() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = false, errorMessage = "Temporary network glitch")
         val router = AIProviderRouter(listOf(groq))
         val repository = DefaultAIChatRepository(router = router)
@@ -203,6 +210,7 @@ class AIChatSystemTest {
 
     @Test
     fun testRepository_clearConversation() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "Done")
         val router = AIProviderRouter(listOf(groq))
         val repository = DefaultAIChatRepository(router = router)
@@ -217,6 +225,7 @@ class AIChatSystemTest {
 
     @Test
     fun testViewModel_inputAndActions() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "Hello from ViewModel test")
         val router = AIProviderRouter(listOf(groq))
         val repository = DefaultAIChatRepository(router = router)
@@ -236,6 +245,7 @@ class AIChatSystemTest {
 
     @Test
     fun router_skipsUnconfiguredProviders() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", isConfigured = false, shouldSucceed = false)
         val gemini = FakeProvider(name = "Gemini", responseText = "Fallback works")
 
@@ -251,8 +261,9 @@ class AIChatSystemTest {
 
     @Test
     fun repository_rejectsConcurrentDuplicateSend() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val responseGate = CompletableDeferred<Unit>()
-        val provider = object : AIProvider {
+        val provider = object : NonStreamingTestProvider {
             override val name = "Blocking"
             override val isConfigured = true
             var callCount = 0
@@ -284,8 +295,9 @@ class AIChatSystemTest {
 
     @Test
     fun repository_clearDiscardsLateResponseAndResetsTransientState() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val responseGate = CompletableDeferred<Unit>()
-        val provider = object : AIProvider {
+        val provider = object : NonStreamingTestProvider {
             override val name = "Blocking"
             override val isConfigured = true
 
@@ -317,7 +329,8 @@ class AIChatSystemTest {
 
     @Test
     fun repository_cancellationAlwaysClearsThinkingState() = runTest(testDispatcher) {
-        val provider = object : AIProvider {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
+        val provider = object : NonStreamingTestProvider {
             override val name = "Cancellable"
             override val isConfigured = true
 
@@ -343,8 +356,9 @@ class AIChatSystemTest {
 
     @Test
     fun viewModel_clearCancelsActiveRequest() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val started = CompletableDeferred<Unit>()
-        val provider = object : AIProvider {
+        val provider = object : NonStreamingTestProvider {
             override val name = "Cancellable"
             override val isConfigured = true
 
@@ -385,15 +399,20 @@ class AIChatSystemTest {
         )
 
         val state = repository.uiState.value
-        assertEquals(2, state.messages.size)
-        assertEquals("Hello", state.messages[0].content)
-        assertEquals("Hi! How can I help?", state.messages[1].content)
+        if (com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            assertEquals(2, state.messages.size)
+            assertEquals("Hello", state.messages[0].content)
+            assertEquals("Hi! How can I help?", state.messages[1].content)
+        } else {
+            assertTrue(state.messages.isEmpty())
+        }
         assertFalse(state.isThinking)
         assertNull(state.errorMessage)
     }
 
     @Test
     fun restoreMessagesDoesNotClobberLiveConversation() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "Fresh")
         val repository = DefaultAIChatRepository(AIProviderRouter(listOf(groq)))
 
@@ -419,6 +438,7 @@ class AIChatSystemTest {
 
     @Test
     fun restoredConversationProvidesContextToNextTurn() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "Context kept!")
         val repository = DefaultAIChatRepository(AIProviderRouter(listOf(groq)))
 
@@ -445,6 +465,7 @@ class AIChatSystemTest {
 
     @Test
     fun clearConversationAfterRestoreStartsFreshWithoutOldContext() = runTest(testDispatcher) {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         val groq = FakeProvider(name = "Groq", shouldSucceed = true, responseText = "New chat")
         val repository = DefaultAIChatRepository(AIProviderRouter(listOf(groq)))
         val viewModel = AIChatViewModel(repository)

@@ -22,6 +22,7 @@ import com.example.BuildConfig
 import com.google.firebase.auth.FirebaseUser
 import androidx.compose.ui.res.stringResource
 import com.example.R
+import com.example.config.ReleaseFeatureFlags
 
 @Composable
 fun SettingsProfileScreen(
@@ -238,6 +239,6 @@ fun SettingsProfileScreen(
         }
 
         // AI Assistant Configuration (BYOK access indicator)
-        AIAssistantConfigCard(accountUid = currentUser?.uid.orEmpty())
+        if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) AIAssistantConfigCard(accountUid = currentUser?.uid.orEmpty())
     }
 }

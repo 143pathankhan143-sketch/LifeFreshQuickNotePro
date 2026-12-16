@@ -18,6 +18,10 @@ import org.junit.Test
  * the error bubble.
  */
 class AIProviderRouterRecoveryTest {
+    @org.junit.Before
+    fun aiReadinessOnly() {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
+    }
 
     private val messages = listOf(ChatMessage(role = ChatRole.USER, content = "hi"))
 

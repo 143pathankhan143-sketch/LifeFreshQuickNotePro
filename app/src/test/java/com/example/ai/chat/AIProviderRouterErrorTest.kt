@@ -17,12 +17,16 @@ import org.junit.Test
  * only a generic "check your connection" message.
  */
 class AIProviderRouterErrorTest {
+    @org.junit.Before
+    fun aiReadinessOnly() {
+        org.junit.Assume.assumeTrue("AI runtime tests run after AI readiness", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
+    }
 
     private class FakeFailingProvider(
         override val name: String,
-        override val isConfigured: Boolean = true,
-        private val failure: AIProviderResult.Failure
-    ) : AIProvider {
+        private val failure: AIProviderResult.Failure,
+        override val isConfigured: Boolean = true
+    ) : NonStreamingTestProvider {
         var callCount = 0
         override suspend fun generateResponse(
             messages: List<ChatMessage>,
@@ -110,7 +114,7 @@ class AIProviderRouterErrorTest {
 
     @Test
     fun successShortCircuitsRemainingProviders() = runTest {
-        val ok = object : AIProvider {
+        val ok = object : NonStreamingTestProvider {
             override val name = "A"
             override val isConfigured = true
             override suspend fun generateResponse(
