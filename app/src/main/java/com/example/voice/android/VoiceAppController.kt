@@ -3,6 +3,7 @@ package com.example.voice.android
 import android.content.Context
 import android.util.Log
 import com.example.ai.chat.voice.AiVoicePlayer
+import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.voice.GeminiTtsClient
 import com.example.ai.chat.voice.VoiceInputHelper
 import com.example.data.security.AIQuotaManager
@@ -99,10 +100,12 @@ class VoiceAppController(
 
     /** Mic button: start a one-shot session, or stop the running one. */
     fun toggleMic() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         if (loop.isSessionActive) cancelSession() else startSession()
     }
 
     fun startSession(mode: VoiceSessionMode = VoiceSessionMode.ONE_SHOT) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         handler.onSessionChanged(true)
         runScript(loop.startSession(mode))
     }
@@ -154,6 +157,7 @@ class VoiceAppController(
     // ------------------------------------------------------------- turn engine
 
     private fun runScript(effects: List<VoiceEffect>) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         if (effects.isEmpty()) return
         job?.cancel()
         job = scope.launch { play(effects) }

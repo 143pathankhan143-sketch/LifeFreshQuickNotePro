@@ -2,6 +2,7 @@ package com.example.ai.chat.provider
 
 import android.util.Log
 import com.example.ai.chat.config.AIConfig
+import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.model.ChatMessage
 import com.example.ai.chat.model.ChatRole
 import kotlinx.coroutines.CancellationException
@@ -32,7 +33,7 @@ class GroqProvider(
 ) : AIProvider {
     override val name: String = "Groq"
     override val isConfigured: Boolean
-        get() = apiKeyProvider().isNotBlank()
+        get() = ReleaseFeatureFlags.AI_FEATURES_ENABLED && apiKeyProvider().isNotBlank()
 
     override suspend fun generateResponse(
         messages: List<ChatMessage>,
@@ -47,6 +48,9 @@ class GroqProvider(
         systemInstruction: String,
         onToken: (String) -> Unit
     ): AIProviderResult = withContext(Dispatchers.IO) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            return@withContext AIProviderResult.Failure(name, ReleaseFeatureFlags.AI_DISABLED_MESSAGE, isRetryable = false)
+        }
         val apiKey = apiKeyProvider()
         if (apiKey.isBlank()) {
             return@withContext AIProviderResult.Failure(

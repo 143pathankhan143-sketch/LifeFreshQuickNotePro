@@ -3,6 +3,7 @@ package com.example.ai.chat.voice
 import android.content.Context
 import android.util.Log
 import com.example.ai.chat.config.AIConfig
+import com.example.config.ReleaseFeatureFlags
 import com.example.data.AppLanguage
 import com.example.data.AppLanguageManager
 import com.example.data.security.AIQuotaManager
@@ -56,7 +57,7 @@ object GroqTtsClient {
         .writeTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    fun isConfigured(): Boolean = AIConfig.groqApiKey.isNotBlank()
+    fun isConfigured(): Boolean = ReleaseFeatureFlags.AI_FEATURES_ENABLED && AIConfig.groqApiKey.isNotBlank()
 
     /** Orpheus on Groq speaks English (and Saudi Arabic) only. */
     fun speaksAppLanguage(context: Context): Boolean = try {
@@ -74,7 +75,7 @@ object GroqTtsClient {
      *    whether Orpheus is an acceptable stand-in for this particular text.
      */
     fun canSpeak(context: Context, text: String): Boolean =
-        speaksAppLanguage(context) || VoiceTextLimits.looksLatin(text)
+        ReleaseFeatureFlags.AI_FEATURES_ENABLED && (speaksAppLanguage(context) || VoiceTextLimits.looksLatin(text))
 
     /** The Orpheus voice matching the app's own female/male choice. */
     fun voice(context: Context): String {
@@ -91,6 +92,7 @@ object GroqTtsClient {
      * means "use the device engine instead".
      */
     suspend fun synthesizeAll(context: Context, text: String): List<File> {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return emptyList()
         val key = AIConfig.groqApiKey
         if (key.isBlank()) return emptyList()
         val clean = AiTts.cleanForVoice(text)

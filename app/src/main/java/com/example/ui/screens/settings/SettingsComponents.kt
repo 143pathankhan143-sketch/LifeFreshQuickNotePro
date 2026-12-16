@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
+import com.example.config.ReleaseFeatureFlags
 import com.example.data.AppLanguage
 import com.example.data.LanguagePackMetadata
 import com.example.data.PlayLanguageInstallState
@@ -400,6 +401,7 @@ fun AIAssistantConfigCard(
     modifier: Modifier = Modifier,
     accountUid: String = ""
 ) {
+    if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val credentialReads = remember(accountUid) {

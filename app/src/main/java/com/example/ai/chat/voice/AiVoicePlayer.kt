@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaPlayer
 import android.util.Log
 import com.example.data.security.AIQuotaManager
+import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -77,7 +78,7 @@ object AiVoicePlayer {
      * exists: Gemini (any language) or Groq Orpheus (English only).
      */
     fun isNaturalEnabled(context: Context): Boolean =
-        AIQuotaManager.isNaturalTtsEnabled(context) &&
+        ReleaseFeatureFlags.AI_FEATURES_ENABLED && AIQuotaManager.isNaturalTtsEnabled(context) &&
             (GeminiTtsClient.isConfigured() || GroqTtsClient.isConfigured())
 
     /**
@@ -86,6 +87,7 @@ object AiVoicePlayer {
      * instead of leaving them in unexplained silence.
      */
     suspend fun speakSuspend(context: Context, text: String): Boolean {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return false
         if (text.isBlank()) return false
         // Claim the speak channel: bumps the token, which invalidates and
         // wakes every older in-flight speaker so stale audio stops right now.
@@ -140,6 +142,7 @@ object AiVoicePlayer {
 
     /** Speaks a sample line with the currently chosen cloud voice (Settings test). */
     suspend fun testSpeak(context: Context, sample: String) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         if (sample.isBlank()) return
         val token = beginSpeak()
         if (isNaturalEnabled(context)) {

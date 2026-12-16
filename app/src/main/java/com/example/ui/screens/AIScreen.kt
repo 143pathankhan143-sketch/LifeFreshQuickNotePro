@@ -92,6 +92,7 @@ import java.util.Date
 import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import com.example.R
+import com.example.config.ReleaseFeatureFlags
 
 @Composable
 fun AIScreen(
@@ -102,6 +103,7 @@ fun AIScreen(
     onNavigateToSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
     LaunchedEffect(viewModel) {
         chatViewModel.attachCrmViewModel(viewModel)
     }

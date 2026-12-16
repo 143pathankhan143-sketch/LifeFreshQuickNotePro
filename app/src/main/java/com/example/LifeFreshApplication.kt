@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import com.example.ai.chat.config.AIConfig
+import com.example.config.ReleaseFeatureFlags
 import com.example.data.security.AIQuotaManager
 import com.google.android.play.core.splitcompat.SplitCompat
 
@@ -16,20 +17,22 @@ open class LifeFreshApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        AIConfig.customGeminiApiKeyProvider = {
-            AIQuotaManager.getCustomGeminiKey(this) ?: ""
-        }
-        AIConfig.customGroqApiKeyProvider = {
-            AIQuotaManager.getCustomGroqKey(this) ?: ""
-        }
-        AIConfig.customOpenRouterApiKeyProvider = {
-            AIQuotaManager.getCustomOpenRouterKey(this) ?: ""
-        }
-        AIConfig.customTavilyApiKeyProvider = {
-            AIQuotaManager.getCustomTavilyKey(this) ?: ""
-        }
-        AIConfig.agentModeProvider = {
-            AIQuotaManager.isAgentModeEnabled(this)
+        if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            AIConfig.customGeminiApiKeyProvider = {
+                AIQuotaManager.getCustomGeminiKey(this) ?: ""
+            }
+            AIConfig.customGroqApiKeyProvider = {
+                AIQuotaManager.getCustomGroqKey(this) ?: ""
+            }
+            AIConfig.customOpenRouterApiKeyProvider = {
+                AIQuotaManager.getCustomOpenRouterKey(this) ?: ""
+            }
+            AIConfig.customTavilyApiKeyProvider = {
+                AIQuotaManager.getCustomTavilyKey(this) ?: ""
+            }
+            AIConfig.agentModeProvider = {
+                AIQuotaManager.isAgentModeEnabled(this)
+            }
         }
         // Secure any legacy unowned keys before they can linger in plaintext. Ownership is
         // still explicit in Settings; this call never assigns keys to the active account.

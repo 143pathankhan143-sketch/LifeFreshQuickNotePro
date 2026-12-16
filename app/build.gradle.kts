@@ -19,8 +19,9 @@ android {
     versionCode = 2
     versionName = "1.0.1"
 
-    // AI features enabled
-    buildConfigField("boolean", "AI_FEATURES_ENABLED", "true")
+    // CRM-first public release: this is the single compile-time AI gate for all variants.
+    // Re-enabling requires an explicit future source change and the AI readiness gates.
+    buildConfigField("boolean", "AI_FEATURES_ENABLED", "false")
 
     // BYOK only: never read provider secrets from .env or build environment.
     // Keep empty fields for compatibility and to make release canary checks explicit.

@@ -87,7 +87,7 @@ fun PolicyDialog(
                 when (type) {
                     "privacy" -> {
                         Text(
-                            text = stringResource(R.string.legal_last_updated, "September 2026"),
+                            text = stringResource(R.string.legal_last_updated, stringResource(R.string.legal_release_date)),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -117,7 +117,7 @@ fun PolicyDialog(
                     }
                     "terms" -> {
                         Text(
-                            text = stringResource(R.string.legal_last_updated, "June 2026"),
+                            text = stringResource(R.string.legal_last_updated, stringResource(R.string.legal_release_date)),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

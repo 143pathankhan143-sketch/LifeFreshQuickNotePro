@@ -74,6 +74,7 @@ import com.example.data.security.CredentialResult
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import com.example.R
+import com.example.config.ReleaseFeatureFlags
 
 /**
  * Dedicated "AI API Keys" settings screen (Settings > AI API Keys).
@@ -88,6 +89,7 @@ fun SettingsApiKeysScreen(
     modifier: Modifier = Modifier,
     accountUid: String = ""
 ) {
+    if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
     val context = LocalContext.current
     val mapKeyStatus: (String) -> String = { raw ->
         when {

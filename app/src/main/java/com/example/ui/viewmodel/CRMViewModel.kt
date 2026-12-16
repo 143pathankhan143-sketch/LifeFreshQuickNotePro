@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.BuildConfig
+import com.example.config.ReleaseFeatureFlags
 import com.example.R
 import android.app.Application
 import android.content.Context
@@ -260,6 +261,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     val activeSessionId = savedStateHandle.getStateFlow<String?>("active_session_id", null)
 
     fun setActiveSession(sessionId: String?) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED && sessionId != null) return
         savedStateHandle["active_session_id"] = sessionId
     }
 
@@ -271,6 +273,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * Used by the AI chat view model to restore the last conversation.
      */
     suspend fun loadActiveSessionMessagesOnce(): List<MockMessage> {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return emptyList()
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid
         val sessionId = activeSessionId.value
         if (uid.isNullOrBlank() || sessionId.isNullOrBlank()) return emptyList()
@@ -300,7 +303,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * race against the sessions table.
      */
     suspend fun ensureActiveSession(titleHint: String? = null): String? {
-        if (!BuildConfig.AI_FEATURES_ENABLED) return null
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return null
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid
         if (uid.isNullOrBlank()) return null
         val existing = activeSessionId.value
@@ -329,7 +332,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     init {
-        if (BuildConfig.AI_FEATURES_ENABLED) {
+        if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
             viewModelScope.launch {
                 val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid
                 val sessionId = activeSessionId.value
@@ -342,15 +345,13 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                     setActiveSession(null)
                 }
             }
-        } else {
-            setActiveSession(null)
         }
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val dbChatSessions: StateFlow<List<ChatSession>> = _currentUidFlow
         .flatMapLatest { uid ->
-            if (uid.isNullOrBlank()) {
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED || uid.isNullOrBlank()) {
                 flowOf(emptyList())
             } else {
                 aiChatRepository.getAllSessionsWithMessages(uid).map { list ->
@@ -387,7 +388,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         )
 
     fun createSession(sessionId: String, title: String) {
-        if (!BuildConfig.AI_FEATURES_ENABLED) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (uid.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -404,7 +405,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun saveMessage(sessionId: String, message: MockMessage) {
-        if (!BuildConfig.AI_FEATURES_ENABLED) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (uid.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -427,7 +428,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun updateSessionPin(sessionId: String, isPinned: Boolean) {
-        if (!BuildConfig.AI_FEATURES_ENABLED) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (uid.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -436,7 +437,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun archiveSession(sessionId: String, isArchived: Boolean) {
-        if (!BuildConfig.AI_FEATURES_ENABLED) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (uid.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -445,7 +446,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun renameSession(sessionId: String, newTitle: String) {
-        if (!BuildConfig.AI_FEATURES_ENABLED) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (uid.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -454,7 +455,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun deleteSession(sessionId: String) {
-        if (!BuildConfig.AI_FEATURES_ENABLED) return
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (uid.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -1205,6 +1206,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     /** Recomputes call stats from the call_logs table; snapshot uses the
      *  latest completed load (chat answers may lag by one message). */
     fun refreshCallStats() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val uid = _currentUidFlow.value
@@ -1253,6 +1255,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * snapshot) - no database access, so it is safe to call per message.
      */
     fun buildCrmSnapshot(): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ""
         val leads = allLeadsList.value
         val full = leads.filter { !it.isDraft }
         val active = full.filter { !it.archived }
@@ -1422,6 +1425,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * (success, success-with-warning, or error).
      */
     suspend fun saveLeadFromAIChat(action: com.example.ai.chat.lead.LeadAction): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ReleaseFeatureFlags.AI_DISABLED_MESSAGE
         val uid = _currentUidFlow.value
             ?: FirebaseAuth.getInstance().currentUser?.uid
             ?: ""
@@ -1558,6 +1562,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * Returns the chat message to show after the update attempt.
      */
     suspend fun updateLeadStatusFromAIChat(action: com.example.ai.chat.lead.LeadAction): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ReleaseFeatureFlags.AI_DISABLED_MESSAGE
         val uid = _currentUidFlow.value
             ?: FirebaseAuth.getInstance().currentUser?.uid
             ?: ""
@@ -1661,6 +1666,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * Returns the chat message to show after the update attempt.
      */
     suspend fun updateLeadFromAIChat(action: com.example.ai.chat.lead.LeadAction): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ReleaseFeatureFlags.AI_DISABLED_MESSAGE
         val uid = _currentUidFlow.value
             ?: FirebaseAuth.getInstance().currentUser?.uid
             ?: ""
@@ -1858,6 +1864,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     suspend fun applyBulkFromAIChat(
         action: com.example.ai.chat.lead.LeadAction
     ): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ReleaseFeatureFlags.AI_DISABLED_MESSAGE
         val uid = _currentUidFlow.value
             ?: FirebaseAuth.getInstance().currentUser?.uid
             ?: ""
@@ -1977,6 +1984,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * Archived chip in the Leads tab.
      */
     suspend fun archiveLeadFromAIChat(action: com.example.ai.chat.lead.LeadAction): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ReleaseFeatureFlags.AI_DISABLED_MESSAGE
         val uid = _currentUidFlow.value
             ?: FirebaseAuth.getInstance().currentUser?.uid
             ?: ""
@@ -2020,6 +2028,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * permanent deletion through chat can never touch a live lead.
      */
     suspend fun deleteLeadFromAIChat(action: com.example.ai.chat.lead.LeadAction): String {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ReleaseFeatureFlags.AI_DISABLED_MESSAGE
         val uid = _currentUidFlow.value
             ?: FirebaseAuth.getInstance().currentUser?.uid
             ?: ""
@@ -2073,6 +2082,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      * the Indian country code; other lengths (11-15 digits) are used as-is.
      */
     fun openWhatsAppForLeadFromAIChat(action: com.example.ai.chat.lead.LeadAction) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val mobile = action.mobile.filter(Char::isDigit).take(15)
         if (mobile.length < 10) {
             android.widget.Toast.makeText(

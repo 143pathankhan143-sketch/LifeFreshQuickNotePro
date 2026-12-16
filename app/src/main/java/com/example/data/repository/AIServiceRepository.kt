@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
 import com.example.ai.chat.config.AIConfig
+import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -22,15 +23,16 @@ import java.util.concurrent.TimeUnit
  * The chatbot itself talks to Gemini through its own provider layer
  * (com.example.ai.chat.provider), NOT through this class.
  */
-class AIServiceRepository {
-
+class AIServiceRepository(
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
+) {
 
     fun isNetworkAvailable(context: Context): Boolean {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return false
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
@@ -42,6 +44,7 @@ class AIServiceRepository {
      * to immediately verify key validity.
      */
     suspend fun testGeminiKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@withContext disabledResult()
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("API Key cannot be empty."))
@@ -118,6 +121,7 @@ class AIServiceRepository {
      *    model from AIConfig.GROQ_TEXT_MODELS that the account can access.
      */
     suspend fun testGroqKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@withContext disabledResult()
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("API Key cannot be empty."))
@@ -202,6 +206,7 @@ class AIServiceRepository {
      * 401/403 = invalid key.
      */
     suspend fun testOpenRouterKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@withContext disabledResult()
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("API Key cannot be empty."))
@@ -253,6 +258,7 @@ class AIServiceRepository {
      * 200 = valid (consumes 1 free credit); 401/432 = invalid or no credits.
      */
     suspend fun testTavilyKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@withContext disabledResult()
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("API Key cannot be empty."))
@@ -297,7 +303,11 @@ class AIServiceRepository {
         }
     }
 
+    private fun disabledResult(): Result<String> =
+        Result.failure(IllegalStateException(ReleaseFeatureFlags.AI_DISABLED_MESSAGE))
+
     private fun callSingleGroqModel(apiKey: String, model: String, prompt: String): String {
+        check(ReleaseFeatureFlags.AI_FEATURES_ENABLED) { ReleaseFeatureFlags.AI_DISABLED_MESSAGE }
         val requestJson = JSONObject().apply {
             put("model", model)
             put("max_tokens", 512)
@@ -351,6 +361,7 @@ class AIServiceRepository {
     }
 
     private fun callSingleGeminiModel(apiKey: String, model: String, prompt: String): String {
+        check(ReleaseFeatureFlags.AI_FEATURES_ENABLED) { ReleaseFeatureFlags.AI_DISABLED_MESSAGE }
         val requestJson = JSONObject().apply {
             val partsArray = JSONArray().apply {
                 put(JSONObject().apply { put("text", prompt) })
@@ -401,6 +412,7 @@ class AIServiceRepository {
     }
 
     private fun callDirectGeminiApi(apiKey: String, prompt: String): String {
+        check(ReleaseFeatureFlags.AI_FEATURES_ENABLED) { ReleaseFeatureFlags.AI_DISABLED_MESSAGE }
         val models = AIConfig.GEMINI_TEXT_MODELS
 
         val requestJson = JSONObject().apply {

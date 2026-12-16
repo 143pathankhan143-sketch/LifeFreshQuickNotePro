@@ -92,6 +92,7 @@ import com.example.ai.chat.voice.GeminiTtsClient
 import com.example.voice.VoiceCapabilities
 import com.example.voice.android.VoiceHandoff
 import com.example.voice.android.VoiceMicButton
+import com.example.config.ReleaseFeatureFlags
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) {
@@ -410,7 +411,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     var activeSettingsSubScreen by rememberSaveable { mutableStateOf<String?>(null) }
 
     val isMainTab = remember(currentRoute, activeSettingsSubScreen) {
-        (currentRoute == "dashboard" || currentRoute == "leads" || currentRoute == "reports" || currentRoute == "settings" || currentRoute == "ai") && activeSettingsSubScreen == null
+        (currentRoute == "dashboard" || currentRoute == "leads" || currentRoute == "reports" || currentRoute == "settings" || (ReleaseFeatureFlags.AI_FEATURES_ENABLED && currentRoute == "ai")) && activeSettingsSubScreen == null
     }
 
     // Hide the bottom nav while the keyboard is up: the IME insets
@@ -429,7 +430,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             currentRoute?.startsWith("profile") == true ||
             currentRoute?.startsWith("edit_lead") == true ||
             currentRoute?.startsWith("add_lead") == true -> "leads"
-            currentRoute?.startsWith("ai") == true -> "ai"
+            ReleaseFeatureFlags.AI_FEATURES_ENABLED && currentRoute?.startsWith("ai") == true -> "ai"
             currentRoute?.startsWith("reports") == true -> "reports"
             currentRoute?.startsWith("settings") == true ||
             currentRoute?.startsWith("policy") == true -> "settings"
@@ -438,12 +439,14 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     }
 
     val navigateToTab = { tabRoute: String ->
-        navController.navigate(tabRoute) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+        if (tabRoute != "ai" || ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            navController.navigate(tabRoute) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
             }
-            launchSingleTop = true
-            restoreState = true
         }
     }
 
@@ -465,6 +468,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     val voiceHandler = remember {
         object : VoiceEffectHandler {
             override fun navigate(destination: VocalDestination) {
+                if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
                 navController.navigate(VoiceNavigator.routeFor(destination)) {
                     popUpTo(navController.graph.findStartDestination().id) {
                         saveState = true
@@ -479,6 +483,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             }
 
             override fun askAI(prompt: String) {
+                if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
                 VoiceHandoff.post(prompt)
                 navController.navigate(VoiceNavigator.ROUTE_AI) { launchSingleTop = true }
             }
@@ -554,6 +559,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     val voiceMicPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@rememberLauncherForActivityResult
         if (granted) {
             voiceController.toggleMic()
         } else {
@@ -566,12 +572,14 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     }
 
     val onVoiceMicTap: () -> Unit = {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) voiceController.toggleMic()
-        else voiceMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) voiceController.toggleMic()
+            else voiceMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     val allLeads by viewModel.allLeadsList.collectAsStateWithLifecycle()
@@ -655,23 +663,25 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                         icon = { Icon(Icons.Default.People, contentDescription = stringResource(R.string.nav_leads), modifier = Modifier.size(20.dp)) },
                         modifier = Modifier.testTag("nav_item_leads").padding(horizontal = 1.dp)
                     )
-                    NavigationBarItem(
-                        selected = (activeTab == "ai"),
-                        onClick = { navigateToTab("ai") },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.nav_ai),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Clip,
-                                softWrap = false,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.wrapContentWidth(unbounded = true)
-                            )
-                        },
-                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = stringResource(R.string.nav_ai), modifier = Modifier.size(20.dp)) },
-                        modifier = Modifier.testTag("nav_item_ai").padding(horizontal = 1.dp)
-                    )
+                    if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+                        NavigationBarItem(
+                            selected = (activeTab == "ai"),
+                            onClick = { navigateToTab("ai") },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.nav_ai),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip,
+                                    softWrap = false,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.wrapContentWidth(unbounded = true)
+                                )
+                            },
+                            icon = { Icon(Icons.Default.AutoAwesome, contentDescription = stringResource(R.string.nav_ai), modifier = Modifier.size(20.dp)) },
+                            modifier = Modifier.testTag("nav_item_ai").padding(horizontal = 1.dp)
+                        )
+                    }
                     NavigationBarItem(
                         selected = (activeTab == "reports"),
                         onClick = { navigateToTab("reports") },
@@ -714,7 +724,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
         snackbarHost = {
             // Spoken confirmations are echoed here: above the nav bar, in front
             // of the screen content, and gone the moment the gate closes.
-            VoiceConfirmBanner(prompt = voiceConfirmPrompt)
+            if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) VoiceConfirmBanner(prompt = voiceConfirmPrompt)
         },
         floatingActionButton = {
             Column(
@@ -734,7 +744,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                 }
                 // Global voice entry (M2): every main tab except the AI chat,
                 // which already has its own mic + Bolo mode.
-                if (isMainTab && activeTab != "ai") {
+                if (ReleaseFeatureFlags.AI_FEATURES_ENABLED && isMainTab && activeTab != "ai") {
                     VoiceMicButton(
                         listening = voiceListening,
                         sessionActive = voiceSessionOn,
@@ -777,19 +787,21 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                     )
                 }
 
-                composable("ai") {
-                    AIScreen(
-                        viewModel = viewModel,
-                        onExit = {
-                            navController.popBackStack()
-                        },
-                        onAddLeadTrigger = {
-                            navController.navigate("add_lead")
-                        },
-                        onNavigateToSettings = {
-                            navController.navigate("settings")
-                        }
-                    )
+                if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+                    composable("ai") {
+                        AIScreen(
+                            viewModel = viewModel,
+                            onExit = {
+                                navController.popBackStack()
+                            },
+                            onAddLeadTrigger = {
+                                navController.navigate("add_lead")
+                            },
+                            onNavigateToSettings = {
+                                navController.navigate("settings")
+                            }
+                        )
+                    }
                 }
 
                 composable("reports") {

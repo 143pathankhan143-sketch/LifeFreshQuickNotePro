@@ -1,5 +1,7 @@
 # Batch A0 — Baseline aur release decisions
 
+> Historical baseline only. The owner subsequently superseded BYOK-only: the first public release is a non-AI business CRM. AI entry points are disabled across all variants; prior BYOK decisions below are history, not public-release behavior. See [release disclosures](RELEASE_NON_AI_DISCLOSURES.md) and [current privacy scope](A0_Privacy_Policy_Scope.md).
+
 - **Date:** 2026-12-16 (UTC)
 - **Branch:** `arena/0acb8560-lifefreshquicknotepro`
 - **Arena branch base SHA:** `186970ff5a102eaec824ceb7fd4d825d0e0a2d05`

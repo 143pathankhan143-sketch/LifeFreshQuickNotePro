@@ -1,6 +1,7 @@
 package com.example.ai.chat.provider
 
 import com.example.ai.chat.config.AIConfig
+import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -36,10 +37,11 @@ object TavilySearchClient {
         val content: String
     )
 
-    fun hasKey(): Boolean = AIConfig.tavilyApiKey.isNotBlank()
+    fun hasKey(): Boolean = ReleaseFeatureFlags.AI_FEATURES_ENABLED && AIConfig.tavilyApiKey.isNotBlank()
 
     suspend fun search(query: String, maxResults: Int = 5): List<SearchResult> =
         withContext(Dispatchers.IO) {
+            if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return@withContext emptyList()
             val key = AIConfig.tavilyApiKey
             if (key.isBlank() || query.isBlank()) {
                 return@withContext emptyList()

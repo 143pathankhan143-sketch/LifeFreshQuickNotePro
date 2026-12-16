@@ -3,6 +3,7 @@ package com.example.ai.chat.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.chat.lead.LeadAction
+import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.model.ChatMessage
 import com.example.ai.chat.model.ChatRole
 import com.example.ai.chat.model.ChatUiState
@@ -37,6 +38,7 @@ class AIChatViewModel(
      *    durable and can be restored on the next app launch.
      */
     fun attachCrmViewModel(viewModel: CRMViewModel?) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         if (crmViewModel === viewModel) return
         crmViewModel = viewModel
         if (viewModel != null && !persistenceStarted) {
@@ -108,10 +110,12 @@ class AIChatViewModel(
     }
 
     fun onInputChanged(text: String) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         _inputText.value = text
     }
 
     fun sendMessage(textOverride: String? = null) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val query = textOverride ?: _inputText.value
         val trimmed = query.trim()
         if (trimmed.isBlank() || uiState.value.isThinking || activeRequestJob?.isActive == true) return
@@ -125,6 +129,7 @@ class AIChatViewModel(
     }
 
     fun retry() {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         if (!uiState.value.canRetry || uiState.value.isThinking || activeRequestJob?.isActive == true) return
         val job = viewModelScope.launch { repository.retry() }
         activeRequestJob = job
@@ -137,6 +142,7 @@ class AIChatViewModel(
      * never trigger a save.
      */
     fun confirmPendingLead(saveAsDraft: Boolean = false) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val action = uiState.value.pendingLeadAction ?: return
         val crm = crmViewModel
         repository.dismissPendingLead()
@@ -193,6 +199,7 @@ class AIChatViewModel(
      * never re-saves them.
      */
     fun openSession(sessionId: String, messages: List<MockMessage>) {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
         val crm = crmViewModel ?: return
         activeRequestJob?.cancel()
         activeRequestJob = null

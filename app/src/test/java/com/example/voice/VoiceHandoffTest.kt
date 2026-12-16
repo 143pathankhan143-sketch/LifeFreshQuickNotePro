@@ -39,6 +39,7 @@ class VoiceHandoffTest {
 
     @Test
     fun thePendingPromptIsSentOnceAndOnlyOnce() {
+        org.junit.Assume.assumeTrue("AI voice is deferred", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         VoiceHandoff.nowProvider = { postedAt + 1_000L }
         VoiceHandoff.post("kal kisko call karun")
 
@@ -49,6 +50,7 @@ class VoiceHandoffTest {
 
     @Test
     fun aStalePromptIsDroppedInsteadOfSent() {
+        org.junit.Assume.assumeTrue("AI voice is deferred", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         VoiceHandoff.nowProvider = { postedAt }
         VoiceHandoff.post("purana sawaal")
 
@@ -69,6 +71,7 @@ class VoiceHandoffTest {
 
     @Test
     fun postingAgainReplacesTheOlderQuestion() {
+        org.junit.Assume.assumeTrue("AI voice is deferred", com.example.config.ReleaseFeatureFlags.AI_FEATURES_ENABLED)
         VoiceHandoff.nowProvider = { postedAt }
         VoiceHandoff.post("pehla sawaal")
         VoiceHandoff.nowProvider = { postedAt + 60_000L }

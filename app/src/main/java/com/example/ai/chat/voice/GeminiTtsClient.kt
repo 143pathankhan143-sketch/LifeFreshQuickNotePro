@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import android.util.Log
 import com.example.ai.chat.config.AIConfig
+import com.example.config.ReleaseFeatureFlags
 import com.example.data.AppLanguage
 import com.example.data.AppLanguageManager
 import com.example.data.security.AIQuotaManager
@@ -80,7 +81,7 @@ object GeminiTtsClient {
         .writeTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    fun isConfigured(): Boolean = AIConfig.geminiApiKey.isNotBlank()
+    fun isConfigured(): Boolean = ReleaseFeatureFlags.AI_FEATURES_ENABLED && AIConfig.geminiApiKey.isNotBlank()
 
     /** The voice to speak with right now (always one of [VOICES]). */
     fun stableVoice(context: Context): String =
@@ -94,6 +95,7 @@ object GeminiTtsClient {
      * request started) the HTTP call is aborted immediately.
      */
     suspend fun synthesize(context: Context, rawText: String): File? {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return null
         val key = AIConfig.geminiApiKey
         if (key.isBlank()) return null
         val text = AiTts.cleanForVoice(rawText)

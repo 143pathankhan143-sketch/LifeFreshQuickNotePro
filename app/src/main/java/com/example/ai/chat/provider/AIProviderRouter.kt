@@ -2,6 +2,7 @@ package com.example.ai.chat.provider
 
 import android.util.Log
 import com.example.ai.chat.model.ChatMessage
+import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.delay
 
 /**
@@ -66,6 +67,9 @@ class AIProviderRouter(
         systemInstruction: String,
         onToken: (String) -> Unit
     ): AIProviderResult {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
+            return AIProviderResult.Failure("Router", ReleaseFeatureFlags.AI_DISABLED_MESSAGE, isRetryable = false)
+        }
         // Tier order: Gemini (primary) -> OpenRouter (second) -> Groq (fast
         // last resort). Only providers with a saved key are configured.
         val configuredProviders = providers.filter { it.isConfigured }
