@@ -31,6 +31,9 @@ open class LifeFreshApplication : Application() {
         AIConfig.agentModeProvider = {
             AIQuotaManager.isAgentModeEnabled(this)
         }
+        // Secure any legacy unowned keys before they can linger in plaintext. Ownership is
+        // still explicit in Settings; this call never assigns keys to the active account.
+        AIQuotaManager.migrateLegacyCredentials(this)
     }
 
     override fun attachBaseContext(base: Context) {

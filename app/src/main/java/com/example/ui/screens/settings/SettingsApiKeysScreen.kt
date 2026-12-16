@@ -68,6 +68,9 @@ import com.example.ai.chat.voice.AiVoicePlayer
 import com.example.ai.chat.voice.GeminiTtsClient
 import com.example.data.repository.AIServiceRepository
 import com.example.data.security.AIQuotaManager
+import com.example.data.security.CredentialIssue
+import com.example.data.security.CredentialProvider
+import com.example.data.security.CredentialResult
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import com.example.R
@@ -82,7 +85,8 @@ import com.example.R
 @Composable
 fun SettingsApiKeysScreen(
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accountUid: String = ""
 ) {
     val context = LocalContext.current
     val mapKeyStatus: (String) -> String = { raw ->
@@ -96,7 +100,13 @@ fun SettingsApiKeysScreen(
     val coroutineScope = rememberCoroutineScope()
 
     // BYOK access badge; the app does not provide a developer-paid quota.
-    var hasByokKey by remember { mutableStateOf(AIQuotaManager.hasChatProviderKey(context)) }
+    var hasByokKey by remember(accountUid) { mutableStateOf(AIQuotaManager.hasChatProviderKey(context, accountUid)) }
+    val credentialReads = remember(accountUid) {
+        CredentialProvider.entries.associateWith { AIQuotaManager.getCredentialRead(context, it, accountUid) }
+    }
+    var legacyStatus by remember(accountUid) { mutableStateOf(AIQuotaManager.getLegacyCredentialStatus(context)) }
+    var legacyOperationMessage by remember(accountUid) { mutableStateOf<String?>(null) }
+    var legacyOperationOk by remember(accountUid) { mutableStateOf(true) }
 
     // Agent Mode
     var agentMode by remember { mutableStateOf(AIQuotaManager.isAgentModeEnabled(context)) }
@@ -113,32 +123,65 @@ fun SettingsApiKeysScreen(
     var isTestingVoice by remember { mutableStateOf(false) }
 
     // Key fields (one state block per provider)
-    var geminiKey by remember { mutableStateOf(AIQuotaManager.getCustomGeminiKey(context) ?: "") }
-    var geminiVisible by remember { mutableStateOf(false) }
-    var isTestingGemini by remember { mutableStateOf(false) }
-    var geminiStatus by remember { mutableStateOf<String?>(null) }
-    var geminiStatusOk by remember { mutableStateOf(true) }
+    var geminiKey by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GEMINI]?.key.orEmpty()) }
+    var geminiVisible by remember(accountUid) { mutableStateOf(false) }
+    var isTestingGemini by remember(accountUid) { mutableStateOf(false) }
+    var geminiStatus by remember(accountUid) {
+        mutableStateOf(credentialReads[CredentialProvider.GEMINI]?.issue?.takeUnless { it == CredentialIssue.NO_ACCOUNT }?.let { credentialIssueMessage(context, it) })
+    }
+    var geminiStatusOk by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GEMINI]?.issue == null) }
 
-    var groqKey by remember { mutableStateOf(AIQuotaManager.getCustomGroqKey(context) ?: "") }
-    var groqVisible by remember { mutableStateOf(false) }
-    var isTestingGroq by remember { mutableStateOf(false) }
-    var groqStatus by remember { mutableStateOf<String?>(null) }
-    var groqStatusOk by remember { mutableStateOf(true) }
+    var groqKey by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GROQ]?.key.orEmpty()) }
+    var groqVisible by remember(accountUid) { mutableStateOf(false) }
+    var isTestingGroq by remember(accountUid) { mutableStateOf(false) }
+    var groqStatus by remember(accountUid) {
+        mutableStateOf(credentialReads[CredentialProvider.GROQ]?.issue?.takeUnless { it == CredentialIssue.NO_ACCOUNT }?.let { credentialIssueMessage(context, it) })
+    }
+    var groqStatusOk by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.GROQ]?.issue == null) }
 
-    var openRouterKey by remember { mutableStateOf(AIQuotaManager.getCustomOpenRouterKey(context) ?: "") }
-    var openRouterVisible by remember { mutableStateOf(false) }
-    var isTestingOpenRouter by remember { mutableStateOf(false) }
-    var openRouterStatus by remember { mutableStateOf<String?>(null) }
-    var openRouterStatusOk by remember { mutableStateOf(true) }
+    var openRouterKey by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.OPENROUTER]?.key.orEmpty()) }
+    var openRouterVisible by remember(accountUid) { mutableStateOf(false) }
+    var isTestingOpenRouter by remember(accountUid) { mutableStateOf(false) }
+    var openRouterStatus by remember(accountUid) {
+        mutableStateOf(credentialReads[CredentialProvider.OPENROUTER]?.issue?.takeUnless { it == CredentialIssue.NO_ACCOUNT }?.let { credentialIssueMessage(context, it) })
+    }
+    var openRouterStatusOk by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.OPENROUTER]?.issue == null) }
 
-    var tavilyKey by remember { mutableStateOf(AIQuotaManager.getCustomTavilyKey(context) ?: "") }
-    var tavilyVisible by remember { mutableStateOf(false) }
-    var isTestingTavily by remember { mutableStateOf(false) }
-    var tavilyStatus by remember { mutableStateOf<String?>(null) }
-    var tavilyStatusOk by remember { mutableStateOf(true) }
+    var tavilyKey by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.TAVILY]?.key.orEmpty()) }
+    var tavilyVisible by remember(accountUid) { mutableStateOf(false) }
+    var isTestingTavily by remember(accountUid) { mutableStateOf(false) }
+    var tavilyStatus by remember(accountUid) {
+        mutableStateOf(credentialReads[CredentialProvider.TAVILY]?.issue?.takeUnless { it == CredentialIssue.NO_ACCOUNT }?.let { credentialIssueMessage(context, it) })
+    }
+    var tavilyStatusOk by remember(accountUid) { mutableStateOf(credentialReads[CredentialProvider.TAVILY]?.issue == null) }
 
     fun refreshByokStatus() {
-        hasByokKey = AIQuotaManager.hasChatProviderKey(context)
+        hasByokKey = AIQuotaManager.hasChatProviderKey(context, accountUid)
+    }
+
+    fun reportCredential(
+        provider: CredentialProvider,
+        result: CredentialResult,
+        clearing: Boolean,
+        setStatus: (String?) -> Unit,
+        setOk: (Boolean) -> Unit
+    ): Boolean {
+        refreshByokStatus()
+        setOk(result.success)
+        setStatus(
+            if (result.success) context.getString(
+                if (clearing) R.string.settings_key_cleared else R.string.settings_key_saved, provider.label
+            ) else credentialIssueMessage(context, result.issue ?: CredentialIssue.STORAGE_UNAVAILABLE)
+        )
+        return result.success
+    }
+
+    fun refreshClaimedFields() {
+        if (geminiKey.isBlank()) geminiKey = AIQuotaManager.getCredentialRead(context, CredentialProvider.GEMINI, accountUid).key.orEmpty()
+        if (groqKey.isBlank()) groqKey = AIQuotaManager.getCredentialRead(context, CredentialProvider.GROQ, accountUid).key.orEmpty()
+        if (openRouterKey.isBlank()) openRouterKey = AIQuotaManager.getCredentialRead(context, CredentialProvider.OPENROUTER, accountUid).key.orEmpty()
+        if (tavilyKey.isBlank()) tavilyKey = AIQuotaManager.getCredentialRead(context, CredentialProvider.TAVILY, accountUid).key.orEmpty()
+        refreshByokStatus()
     }
 
     Column(
@@ -213,6 +256,36 @@ fun SettingsApiKeysScreen(
                 }
             }
         }
+
+        CredentialAccountNotice(accountUid)
+        LegacyCredentialNotice(
+            status = legacyStatus,
+            accountUid = accountUid,
+            operationMessage = legacyOperationMessage,
+            operationOk = legacyOperationOk,
+            onClaim = {
+                val result = AIQuotaManager.claimLegacyCredentials(context, accountUid)
+                legacyStatus = AIQuotaManager.getLegacyCredentialStatus(context)
+                legacyOperationOk = result.success
+                legacyOperationMessage = if (result.success) {
+                    refreshClaimedFields()
+                    context.getString(
+                        when {
+                            result.claimed.isNotEmpty() -> R.string.settings_key_legacy_claimed
+                            legacyStatus.providers.isNotEmpty() -> R.string.settings_key_legacy_kept
+                            else -> R.string.settings_key_legacy_already_set
+                        }
+                    )
+                } else credentialIssueMessage(context, result.issue ?: CredentialIssue.STORAGE_UNAVAILABLE)
+            },
+            onDiscard = {
+                val result = AIQuotaManager.discardLegacyCredentials(context, accountUid)
+                legacyStatus = AIQuotaManager.getLegacyCredentialStatus(context)
+                legacyOperationOk = result.success
+                legacyOperationMessage = if (result.success) context.getString(R.string.settings_key_legacy_discarded)
+                    else credentialIssueMessage(context, result.issue ?: CredentialIssue.STORAGE_UNAVAILABLE)
+            }
+        )
 
         // Agent Mode
         Card(
@@ -324,10 +397,8 @@ fun SettingsApiKeysScreen(
             isVisible = geminiVisible,
             onToggleVisible = { geminiVisible = !geminiVisible },
             onSave = {
-                AIQuotaManager.saveCustomGeminiKey(context, geminiKey.trim())
-                refreshByokStatus()
-                geminiStatus = if (geminiKey.isBlank()) context.getString(R.string.settings_key_cleared, "Gemini") else context.getString(R.string.settings_key_saved, "Gemini")
-                geminiStatusOk = true
+                val result = AIQuotaManager.saveCustomGeminiKey(context, geminiKey.trim(), accountUid)
+                reportCredential(CredentialProvider.GEMINI, result, geminiKey.isBlank(), { geminiStatus = it }, { geminiStatusOk = it })
             },
             onTest = {
                 val trimmed = geminiKey.trim()
@@ -340,6 +411,7 @@ fun SettingsApiKeysScreen(
                     geminiStatusOk = true
                     coroutineScope.launch {
                         val result = AIServiceRepository().testGeminiKey(trimmed)
+                        if (AIQuotaManager.getCredentialOwner(context) != accountUid) return@launch
                         isTestingGemini = false
                         result.fold(
                             onSuccess = { geminiStatus = context.getString(R.string.settings_key_valid); geminiStatusOk = true },
@@ -352,13 +424,13 @@ fun SettingsApiKeysScreen(
                 }
             },
             onClear = {
-                geminiKey = ""
-                AIQuotaManager.saveCustomGeminiKey(context, null)
-                refreshByokStatus()
-                geminiStatus = context.getString(R.string.settings_key_cleared, "Gemini")
-                geminiStatusOk = true
+                val result = AIQuotaManager.saveCustomGeminiKey(context, null, accountUid)
+                if (reportCredential(CredentialProvider.GEMINI, result, true, { geminiStatus = it }, { geminiStatusOk = it })) {
+                    geminiKey = ""
+                }
             },
             isTesting = isTestingGemini,
+            accountAvailable = accountUid.isNotBlank(),
             status = geminiStatus,
             statusOk = geminiStatusOk,
             info = stringResource(R.string.settings_gemini_key_info),
@@ -375,10 +447,8 @@ fun SettingsApiKeysScreen(
             isVisible = groqVisible,
             onToggleVisible = { groqVisible = !groqVisible },
             onSave = {
-                AIQuotaManager.saveCustomGroqKey(context, groqKey.trim())
-                refreshByokStatus()
-                groqStatus = if (groqKey.isBlank()) context.getString(R.string.settings_key_cleared, "Groq") else context.getString(R.string.settings_key_saved, "Groq")
-                groqStatusOk = true
+                val result = AIQuotaManager.saveCustomGroqKey(context, groqKey.trim(), accountUid)
+                reportCredential(CredentialProvider.GROQ, result, groqKey.isBlank(), { groqStatus = it }, { groqStatusOk = it })
             },
             onTest = {
                 val trimmed = groqKey.trim()
@@ -391,6 +461,7 @@ fun SettingsApiKeysScreen(
                     groqStatusOk = true
                     coroutineScope.launch {
                         val result = AIServiceRepository().testGroqKey(trimmed)
+                        if (AIQuotaManager.getCredentialOwner(context) != accountUid) return@launch
                         isTestingGroq = false
                         result.fold(
                             onSuccess = { groqStatus = context.getString(R.string.settings_key_valid); groqStatusOk = true },
@@ -403,13 +474,13 @@ fun SettingsApiKeysScreen(
                 }
             },
             onClear = {
-                groqKey = ""
-                AIQuotaManager.saveCustomGroqKey(context, null)
-                refreshByokStatus()
-                groqStatus = context.getString(R.string.settings_key_cleared, "Groq")
-                groqStatusOk = true
+                val result = AIQuotaManager.saveCustomGroqKey(context, null, accountUid)
+                if (reportCredential(CredentialProvider.GROQ, result, true, { groqStatus = it }, { groqStatusOk = it })) {
+                    groqKey = ""
+                }
             },
             isTesting = isTestingGroq,
+            accountAvailable = accountUid.isNotBlank(),
             status = groqStatus,
             statusOk = groqStatusOk,
             info = stringResource(R.string.settings_groq_key_info),
@@ -426,10 +497,8 @@ fun SettingsApiKeysScreen(
             isVisible = openRouterVisible,
             onToggleVisible = { openRouterVisible = !openRouterVisible },
             onSave = {
-                AIQuotaManager.saveCustomOpenRouterKey(context, openRouterKey.trim())
-                refreshByokStatus()
-                openRouterStatus = if (openRouterKey.isBlank()) context.getString(R.string.settings_key_cleared, "OpenRouter") else context.getString(R.string.settings_key_saved, "OpenRouter")
-                openRouterStatusOk = true
+                val result = AIQuotaManager.saveCustomOpenRouterKey(context, openRouterKey.trim(), accountUid)
+                reportCredential(CredentialProvider.OPENROUTER, result, openRouterKey.isBlank(), { openRouterStatus = it }, { openRouterStatusOk = it })
             },
             onTest = {
                 val trimmed = openRouterKey.trim()
@@ -442,6 +511,7 @@ fun SettingsApiKeysScreen(
                     openRouterStatusOk = true
                     coroutineScope.launch {
                         val result = AIServiceRepository().testOpenRouterKey(trimmed)
+                        if (AIQuotaManager.getCredentialOwner(context) != accountUid) return@launch
                         isTestingOpenRouter = false
                         result.fold(
                             onSuccess = { openRouterStatus = mapKeyStatus(it); openRouterStatusOk = true },
@@ -454,13 +524,13 @@ fun SettingsApiKeysScreen(
                 }
             },
             onClear = {
-                openRouterKey = ""
-                AIQuotaManager.saveCustomOpenRouterKey(context, null)
-                refreshByokStatus()
-                openRouterStatus = context.getString(R.string.settings_key_cleared, "OpenRouter")
-                openRouterStatusOk = true
+                val result = AIQuotaManager.saveCustomOpenRouterKey(context, null, accountUid)
+                if (reportCredential(CredentialProvider.OPENROUTER, result, true, { openRouterStatus = it }, { openRouterStatusOk = it })) {
+                    openRouterKey = ""
+                }
             },
             isTesting = isTestingOpenRouter,
+            accountAvailable = accountUid.isNotBlank(),
             status = openRouterStatus,
             statusOk = openRouterStatusOk,
             info = stringResource(R.string.settings_openrouter_key_info),
@@ -477,9 +547,8 @@ fun SettingsApiKeysScreen(
             isVisible = tavilyVisible,
             onToggleVisible = { tavilyVisible = !tavilyVisible },
             onSave = {
-                AIQuotaManager.saveCustomTavilyKey(context, tavilyKey.trim())
-                tavilyStatus = if (tavilyKey.isBlank()) context.getString(R.string.settings_key_cleared, "Tavily") else context.getString(R.string.settings_key_saved, "Tavily")
-                tavilyStatusOk = true
+                val result = AIQuotaManager.saveCustomTavilyKey(context, tavilyKey.trim(), accountUid)
+                reportCredential(CredentialProvider.TAVILY, result, tavilyKey.isBlank(), { tavilyStatus = it }, { tavilyStatusOk = it })
             },
             onTest = {
                 val trimmed = tavilyKey.trim()
@@ -492,6 +561,7 @@ fun SettingsApiKeysScreen(
                     tavilyStatusOk = true
                     coroutineScope.launch {
                         val result = AIServiceRepository().testTavilyKey(trimmed)
+                        if (AIQuotaManager.getCredentialOwner(context) != accountUid) return@launch
                         isTestingTavily = false
                         result.fold(
                             onSuccess = { tavilyStatus = mapKeyStatus(it); tavilyStatusOk = true },
@@ -504,12 +574,13 @@ fun SettingsApiKeysScreen(
                 }
             },
             onClear = {
-                tavilyKey = ""
-                AIQuotaManager.saveCustomTavilyKey(context, null)
-                tavilyStatus = context.getString(R.string.settings_key_cleared, "Tavily")
-                tavilyStatusOk = true
+                val result = AIQuotaManager.saveCustomTavilyKey(context, null, accountUid)
+                if (reportCredential(CredentialProvider.TAVILY, result, true, { tavilyStatus = it }, { tavilyStatusOk = it })) {
+                    tavilyKey = ""
+                }
             },
             isTesting = isTestingTavily,
+            accountAvailable = accountUid.isNotBlank(),
             status = tavilyStatus,
             statusOk = tavilyStatusOk,
             info = stringResource(R.string.settings_tavily_key_info),
@@ -635,6 +706,7 @@ private fun ApiKeySection(
     onTest: () -> Unit,
     onClear: () -> Unit,
     isTesting: Boolean,
+    accountAvailable: Boolean,
     status: String?,
     statusOk: Boolean,
     info: String,
@@ -695,6 +767,7 @@ private fun ApiKeySection(
                 onValueChange = onKeyChange,
                 placeholder = { Text(stringResource(R.string.settings_paste_key, title)) },
                 singleLine = true,
+                enabled = accountAvailable,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrect = false
@@ -724,6 +797,7 @@ private fun ApiKeySection(
             ) {
                 Button(
                     onClick = onSave,
+                    enabled = accountAvailable,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -741,7 +815,7 @@ private fun ApiKeySection(
 
                 Button(
                     onClick = onTest,
-                    enabled = !isTesting,
+                    enabled = accountAvailable && !isTesting,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1.1f)
@@ -766,6 +840,7 @@ private fun ApiKeySection(
 
                 OutlinedButton(
                     onClick = onClear,
+                    enabled = accountAvailable,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error

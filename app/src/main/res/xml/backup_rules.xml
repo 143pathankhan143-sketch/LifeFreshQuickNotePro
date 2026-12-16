@@ -5,5 +5,11 @@
     <exclude domain="sharedpref" path="lifefresh_active_account_prefs.xml" />
     <exclude domain="sharedpref" path="lifefresh_sync_preferences.xml" />
     <exclude domain="sharedpref" path="lifefresh_prefs.xml" />
+    <exclude domain="sharedpref" path="lifefresh_guest_transition_prefs.xml" />
+    <exclude domain="sharedpref" path="lifefresh_account_deletion_prefs.xml" />
+    <!-- Legacy plaintext migration source and new device-bound encrypted BYOK credentials. -->
+    <exclude domain="sharedpref" path="daily_ai_usage_prefs.xml" />
+    <exclude domain="sharedpref" path="lifefresh_ai_credentials.xml" />
     <exclude domain="file" path="custom_alarm.audio" />
+    <!-- Language prefs contain only a selected language code. Voice notes/TTS are cacheDir, not backup data. -->
 </full-backup-content>

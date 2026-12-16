@@ -89,21 +89,23 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             if (!initialUser.isAnonymous) {
                 checkAndHandlePendingDeletion(initialUser)
             }
+        } else {
+            ActiveAccountStore.clearActiveUid(getApplication())
         }
         auth.addAuthStateListener { firebaseAuth ->
             val user = firebaseAuth.currentUser
             val prevUid = _currentUser.value?.uid
-            _currentUser.value = user
             if (user != null && user.uid.isNotBlank()) {
                 ActiveAccountStore.setActiveUid(getApplication(), user.uid)
-                if (prevUid != user.uid) {
-                    com.example.audio.ReminderScheduler.startCheckingForUser(getApplication(), user.uid)
-                    if (!user.isAnonymous) {
-                        checkAndHandlePendingDeletion(user)
-                    }
-                }
-            } else if (user == null) {
+            } else {
                 ActiveAccountStore.clearActiveUid(getApplication())
+            }
+            _currentUser.value = user
+            if (user != null && user.uid.isNotBlank() && prevUid != user.uid) {
+                com.example.audio.ReminderScheduler.startCheckingForUser(getApplication(), user.uid)
+                if (!user.isAnonymous) {
+                    checkAndHandlePendingDeletion(user)
+                }
             }
         }
     }
