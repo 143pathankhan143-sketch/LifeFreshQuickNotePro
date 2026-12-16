@@ -665,25 +665,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                         icon = { Icon(Icons.Default.People, contentDescription = stringResource(R.string.nav_leads), modifier = Modifier.size(20.dp)) },
                         modifier = Modifier.testTag("nav_item_leads").padding(horizontal = 1.dp)
                     )
-                    if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) {
-                        NavigationBarItem(
-                            selected = (activeTab == "ai"),
-                            onClick = { navigateToTab("ai") },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.nav_ai),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Clip,
-                                    softWrap = false,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.wrapContentWidth(unbounded = true)
-                                )
-                            },
-                            icon = { Icon(Icons.Default.AutoAwesome, contentDescription = stringResource(R.string.nav_ai), modifier = Modifier.size(20.dp)) },
-                            modifier = Modifier.testTag("nav_item_ai").padding(horizontal = 1.dp)
-                        )
-                    }
+                    // AI is intentionally not offered in the CRM bottom navigation.
                     NavigationBarItem(
                         selected = (activeTab == "reports"),
                         onClick = { navigateToTab("reports") },
