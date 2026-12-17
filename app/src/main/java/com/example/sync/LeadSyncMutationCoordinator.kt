@@ -56,12 +56,19 @@ class LeadSyncMutationCoordinator(
     }
 
     suspend fun upsertLead(lead: LeadEntity, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER, scheduleSync: Boolean = true) {
+        upsertLeadResult(lead, origin, scheduleSync)
+    }
+
+    /** True only when the remote restore actually passed every coordinator guard and was written. */
+    suspend fun restoreLead(lead: LeadEntity): Boolean = upsertLeadResult(lead, LeadWriteOrigin.REMOTE_RESTORE, scheduleSync = false)
+
+    private suspend fun upsertLeadResult(lead: LeadEntity, origin: LeadWriteOrigin, scheduleSync: Boolean): Boolean {
         requireOwner(lead.ownerUid)
         val now = System.currentTimeMillis()
         val isGuest = isGuestUser(lead.ownerUid)
         val isRemote = origin == LeadWriteOrigin.REMOTE_SYNC || origin == LeadWriteOrigin.REMOTE_RESTORE
 
-        if (isRemote && lead.isDraft) return // Existing cloud drafts are preserved, never imported as normal leads.
+        if (isRemote && lead.isDraft) return false // Existing cloud drafts are preserved, never imported as normal leads.
 
         if (lead.isDraft) {
             database.withTransaction {
@@ -80,15 +87,16 @@ class LeadSyncMutationCoordinator(
                 syncDao.quarantinePendingForDraft(lead.ownerUid, lead.id, now)
                 leadDao.insertLead(lead)
             }
-            return
+            return true
         }
 
         if (isGuest) {
-            if (!isRemote) leadDao.insertLead(lead)
-            return
+            if (isRemote) return false
+            leadDao.insertLead(lead)
+            return true
         }
 
-        val queued = database.withTransaction {
+        val applied = database.withTransaction {
             val existingLead = leadDao.getLeadById(lead.id, lead.ownerUid)
             if (isRemote && existingLead?.isDraft == true) return@withTransaction false
             val existingMeta = metadataDao.getByLeadId(lead.id, lead.ownerUid)
@@ -180,15 +188,16 @@ class LeadSyncMutationCoordinator(
                 )
                 syncDao.insertMutation(mutation)
             }
-            !isRemote
+            true
         }
 
-        if (queued && scheduleSync && syncPreferences.isAutomaticSyncEnabled()) {
+        if (applied && !isRemote && scheduleSync && syncPreferences.isAutomaticSyncEnabled()) {
             try {
                 SyncScheduler.enqueueMutationSync(context, lead.ownerUid)
             } catch (_: Exception) {
             }
         }
+        return applied
     }
 
     suspend fun upsertLeads(leads: List<LeadEntity>, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER, scheduleSync: Boolean = true) {

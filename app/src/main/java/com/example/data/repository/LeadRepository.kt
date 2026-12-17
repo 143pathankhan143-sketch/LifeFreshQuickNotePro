@@ -28,6 +28,15 @@ class LeadRepository(
         }
     }
 
+    /** A restore is reported only when the coordinator actually accepted it; never queues an upload. */
+    suspend fun restoreLead(lead: LeadEntity): Boolean {
+        require(lead.ownerUid.isNotBlank()) { "Cannot restore lead with blank ownerUid" }
+        if (lead.isDraft) return false
+        if (mutationCoordinator != null) return mutationCoordinator.restoreLead(lead)
+        leadDao.insertLead(lead) // Isolated direct-DAO callers; production supplies the coordinator.
+        return true
+    }
+
     suspend fun insertLeads(leads: List<LeadEntity>, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER, scheduleSync: Boolean = true) {
         require(leads.all { it.ownerUid.isNotBlank() }) { "Cannot insert leads with blank ownerUid" }
         if (mutationCoordinator != null) {

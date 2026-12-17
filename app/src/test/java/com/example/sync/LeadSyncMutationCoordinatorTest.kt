@@ -234,6 +234,15 @@ class LeadSyncMutationCoordinatorTest {
     }
 
     @Test
+    fun testRestoreLeadReportsWhetherCoordinatorActuallyAppliedIt() = runBlocking {
+        val lead = createTestLead(id = "reported", name = "Cloud")
+        assertTrue(coordinator.restoreLead(lead))
+        coordinator.upsertLead(lead.copy(name = "Local"), LeadWriteOrigin.LOCAL_USER)
+        assertFalse(coordinator.restoreLead(lead.copy(name = "Cloud again")))
+        assertEquals("Local", database.leadDao.getLeadById("reported", "u1")!!.name)
+    }
+
+    @Test
     fun testPayloadHashIsDeterministic() = runBlocking {
         val lead = createTestLead(id = "lead_hash", name = "Test", status = "Pending")
         val hash1 = coordinator.computePayloadHash(lead, 1L)

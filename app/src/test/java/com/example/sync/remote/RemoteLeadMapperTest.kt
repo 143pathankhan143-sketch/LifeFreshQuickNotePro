@@ -143,6 +143,22 @@ class RemoteLeadMapperTest {
     }
 
     @Test
+    fun restoreValidationRejectsUnsafeIdsAndNegativeMetadataAndNormalizesRepeat() {
+        val base = mapOf<String, Any?>("id" to "id", "name" to "Synthetic", "mobile" to "9876543210", "schemaVersion" to 1, "reminderRepeat" to " Weekly ")
+        assertEquals("weekly", RemoteLeadMapper.restorableRecord("id", base)!!.reminderRepeat)
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("schemaVersion" to -1)))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("timestamp" to -1L)))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("updatedAt" to -1L)))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("notesUpdatedAt" to -1L)))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("reminderUpdatedAt" to -1L)))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("serverVersion" to -1L)))
+        assertNull(RemoteLeadMapper.restorableRecord("..", base + ("id" to "..")))
+        assertNull(RemoteLeadMapper.restorableRecord("bad/id", base + ("id" to "bad/id")))
+        assertTrue(RemoteLeadMapper.isTombstonePayload(mapOf("deleted" to "true")))
+        assertFalse(RemoteLeadMapper.isTombstonePayload(mapOf("deleted" to "false")))
+    }
+
+    @Test
     fun malformedFingerprintIsStableAndExplicitNonStringIdsAreRejected() {
         val first = linkedMapOf<String, Any?>("id" to "id", "name" to "Synthetic", "nested" to mapOf("b" to 2, "a" to 1))
         val second = linkedMapOf<String, Any?>("nested" to mapOf("a" to 1, "b" to 2), "name" to "Synthetic", "id" to "id")

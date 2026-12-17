@@ -108,10 +108,7 @@ object RemoteLeadMapper {
         val reminderTime = parseString(data["reminderTime"], "")
         val reminderNote = parseString(data["reminderNote"], "")
         val reminderStatus = parseString(data["reminderStatus"], "Pending")
-        val reminderRepeat = when (parseString(data["reminderRepeat"], "none")) {
-            "daily", "weekly", "monthly" -> parseString(data["reminderRepeat"], "none")
-            else -> "none"
-        }
+        val reminderRepeat = com.example.leads.domain.LeadValidator.normalizeRepeatValue(parseString(data["reminderRepeat"], "none"))
         val notes = parseString(data["notes"], "")
         val archived = parseBoolean(data["archived"], false)
         val lastCall = parseNullableString(data["lastCall"])
@@ -166,6 +163,8 @@ object RemoteLeadMapper {
     fun isDraftPayload(data: Map<String, Any?>?): Boolean =
         parseBoolean(data?.get("isDraft"), false) || parseBoolean(data?.get("draft"), false)
 
+    fun isTombstonePayload(data: Map<String, Any?>?): Boolean = parseBoolean(data?.get("deleted"), false)
+
     fun malformedRecord(docId: String, data: Map<String, Any?>?, fingerprintContent: Boolean = true): RemoteLeadRecord =
         RemoteLeadRecord(
             id = docId,
@@ -186,10 +185,16 @@ object RemoteLeadMapper {
         if (ownerUid != null && !ownerMatches(data, ownerUid)) return null
         if (!documentIdMatches(docId, data)) return null
         val record = mapToRemoteLeadRecord(docId, data)
-        if (!com.example.sync.DraftSyncPolicy.canRestoreRemote(record.isDraft, record.deleted) || record.schemaVersion > 1 || record.id.isBlank() || record.id != docId || record.name.isBlank()) return null
-        val mobile = normalizedMobile(record.mobile) ?: return null
-        return record.copy(mobile = mobile)
+        if (record.id != docId || !isRestorable(record)) return null
+        return record.copy(mobile = normalizedMobile(record.mobile) ?: return null)
     }
+
+    fun isRestorable(record: RemoteLeadRecord): Boolean =
+        com.example.sync.DraftSyncPolicy.canRestoreRemote(record.isDraft, record.deleted) &&
+            record.id.isNotBlank() && record.id != "." && record.id != ".." && '/' !in record.id &&
+            record.schemaVersion in 0..1 && record.name.isNotBlank() && normalizedMobile(record.mobile) != null &&
+            record.timestamp >= 0L && record.updatedAt >= 0L && record.notesUpdatedAt >= 0L &&
+            record.reminderUpdatedAt >= 0L && record.serverVersion >= 0L
 
     fun normalizedMobile(value: String): String? {
         val raw = value.trim()
@@ -220,7 +225,7 @@ object RemoteLeadMapper {
             reminderTime = record.reminderTime,
             reminderNote = record.reminderNote,
             reminderStatus = record.reminderStatus,
-            reminderRepeat = record.reminderRepeat,
+            reminderRepeat = com.example.leads.domain.LeadValidator.normalizeRepeatValue(record.reminderRepeat),
             notes = record.notes,
             archived = record.archived,
             lastCall = record.lastCall,

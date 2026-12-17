@@ -930,9 +930,10 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
 
     // Cloud Restore Dialog overlay
     val showCloudRestoreDialog by viewModel.showCloudRestoreDialog.collectAsStateWithLifecycle()
+    val cloudRestorePromptOwner = remember(showCloudRestoreDialog, currentUser?.uid) { if (showCloudRestoreDialog) currentUser?.uid else null }
     if (showCloudRestoreDialog) {
         AlertDialog(
-            onDismissRequest = { viewModel.skipCloudRestore() },
+            onDismissRequest = { viewModel.skipCloudRestore(cloudRestorePromptOwner) },
             title = {
                 Text(text = stringResource(R.string.main_backup_found), fontWeight = FontWeight.Bold)
             },
@@ -941,7 +942,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             },
             confirmButton = {
                 Button(
-                    onClick = { viewModel.performCloudRestore() },
+                    onClick = { viewModel.performCloudRestore(cloudRestorePromptOwner) },
                     modifier = Modifier.testTag("btn_restore_confirm")
                 ) {
                     Text(stringResource(R.string.main_restore))
@@ -949,7 +950,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             },
             dismissButton = {
                 TextButton(
-                    onClick = { viewModel.skipCloudRestore() },
+                    onClick = { viewModel.skipCloudRestore(cloudRestorePromptOwner) },
                     modifier = Modifier.testTag("btn_restore_skip")
                 ) {
                     Text(stringResource(R.string.main_skip))

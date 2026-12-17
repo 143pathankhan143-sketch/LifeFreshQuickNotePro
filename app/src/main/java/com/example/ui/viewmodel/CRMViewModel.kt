@@ -25,12 +25,24 @@ import com.example.ui.screens.MockMessage
 import com.example.ui.screens.ChatSession
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.QuerySnapshot
+import com.example.sync.CloudRestoreAvailability
+import com.example.sync.CloudRestoreDocument
+import com.example.sync.CloudRestoreFailure
+import com.example.sync.CloudRestoreFlow
+import com.example.sync.CloudRestoreOutcome
+import com.example.sync.CloudRestoreResult
+import com.example.sync.CloudRestoreService
+import com.example.sync.CloudRestoreSnapshot
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -48,6 +60,12 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     private val sharedPrefs: SharedPreferences =
         application.getSharedPreferences("lifefresh_prefs", Context.MODE_PRIVATE)
     private val preservedGuestOwnerKey = "preserved_guest_owner_uid"
+    private val cloudRestoreGeneration = java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile private var cloudBackupCheckInFlight: Long? = null
+    @Volatile private var cloudBackupCheckErrorShown: Pair<String, CloudRestoreFailure>? = null
+    @Volatile private var pendingCloudRestore: PendingCloudRestore? = null
+    @Volatile private var hasCheckedCloudBackupForUser: String? = null
+    @Volatile private var lastUserId: String? = null
     private fun text(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
 
     private val database = AppDatabase.getDatabase(application)
@@ -335,10 +353,13 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun clearInMemoryStateOnSignOut() {
+        cloudRestoreGeneration.incrementAndGet()
         _showCloudRestoreDialog.value = false
-        pendingCloudLeads = emptyList()
+        pendingCloudRestore = null
         hasCheckedCloudBackupForUser = null
         lastUserId = null
+        cloudBackupCheckInFlight = null
+        cloudBackupCheckErrorShown = null
         _lastSyncTime.value = null
         _totalCloudCustomers.value = null
         ringingLead.value = null
@@ -712,11 +733,15 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun setTotalCloudCustomers(count: Int?) {
-        val user = FirebaseAuth.getInstance().currentUser
-        if (user == null || user.isAnonymous || user.uid.isBlank()) return
-        val key = "cloud_total_customers_${user.uid}"
+        val ownerUid = cloudRestoreOwner() ?: return
+        setCloudCustomerCountForOwner(ownerUid, count)
+    }
+
+    private fun setCloudCustomerCountForOwner(ownerUid: String, count: Int?) {
+        if (ownerUid.isBlank() || cloudRestoreOwner() != ownerUid) return
+        val key = "cloud_total_customers_$ownerUid"
         if (count != null) sharedPrefs.edit().putInt(key, count).apply() else sharedPrefs.edit().remove(key).apply()
-        _totalCloudCustomers.value = count
+        if (cloudRestoreOwner() == ownerUid) _totalCloudCustomers.value = count
     }
 
     fun backupAllToCloud(onComplete: (Boolean, String) -> Unit) {
@@ -861,240 +886,272 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         }
     }
 
+    private data class PendingCloudRestore(val ownerUid: String, val generation: Long)
+
+    private val cloudRestoreService by lazy {
+        CloudRestoreService(database, repository) { cloudRestoreOwner() }
+    }
+
+    private val cloudRestoreFlow by lazy {
+        CloudRestoreFlow(
+            fetch = { ownerUid -> fetchCloudSnapshot(ownerUid) },
+            applyRestore = { ownerUid, records, current -> cloudRestoreService.restore(ownerUid, records, current) },
+            activeOwner = { cloudRestoreOwner() },
+            reminders = { ownerUid, leads, current ->
+                for (lead in leads) {
+                    if (!current() || cloudRestoreOwner() != ownerUid) break
+                    try { ReminderScheduler.rescheduleAllReminders(getApplication(), listOf(lead)) } catch (error: Exception) {
+                        com.example.util.SafeDiagnostics.e("FirestoreSync", "Cloud restore reminder recovery failed", error)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun cloudRestoreOwner(): String? = try {
+        FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous }?.uid?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) { null }
+
+    private fun cloudRestoreIsCurrent(ownerUid: String, generation: Long): Boolean =
+        cloudRestoreGeneration.get() == generation && cloudRestoreOwner() == ownerUid
+
+    private suspend fun fetchCloudSnapshot(ownerUid: String): CloudRestoreSnapshot {
+        val task = FirebaseFirestore.getInstance().collection("users").document(ownerUid).collection("leads")
+            .get(com.google.firebase.firestore.Source.SERVER)
+        val snapshot = suspendCancellableCoroutine<QuerySnapshot?> { continuation ->
+            task.addOnSuccessListener { result -> if (continuation.isActive) continuation.resume(result) }
+            task.addOnFailureListener { error -> if (continuation.isActive) continuation.resumeWithException(error) }
+            task.addOnCanceledListener { if (continuation.isActive) continuation.cancel(kotlinx.coroutines.CancellationException("Cloud restore query cancelled")) }
+        }
+        return cloudRestoreService.snapshot(ownerUid, snapshot?.documents.orEmpty().map { CloudRestoreDocument(it.id, it.data) })
+    }
+
+    private fun cloudAvailabilityMessage(snapshot: CloudRestoreSnapshot): String = when (snapshot.availability) {
+        CloudRestoreAvailability.AVAILABLE -> when {
+            snapshot.drafts > 0 && snapshot.tombstones + snapshot.invalid > 0 -> text(R.string.crm_cloud_found_mixed, snapshot.records.size, snapshot.drafts, snapshot.tombstones + snapshot.invalid)
+            snapshot.drafts > 0 -> text(R.string.crm_cloud_found_drafts, snapshot.records.size, snapshot.drafts)
+            snapshot.excluded > 0 -> text(R.string.crm_cloud_found_excluded, snapshot.records.size, snapshot.excluded)
+            else -> text(R.string.crm_cloud_found, snapshot.records.size)
+        }
+        CloudRestoreAvailability.EMPTY -> text(R.string.crm_cloud_not_found)
+        CloudRestoreAvailability.TOMBSTONES_ONLY -> text(R.string.crm_cloud_tombstones_only)
+        CloudRestoreAvailability.DRAFTS_ONLY -> text(R.string.crm_cloud_drafts_only)
+        CloudRestoreAvailability.INVALID_ONLY -> text(R.string.crm_cloud_invalid_only)
+        CloudRestoreAvailability.EXCLUDED_ONLY -> text(R.string.crm_cloud_excluded_only)
+    }
+
+    private fun cloudReadError(failure: CloudRestoreFailure, query: Boolean): String = when (failure) {
+        CloudRestoreFailure.NETWORK -> text(R.string.crm_cloud_network)
+        CloudRestoreFailure.PERMISSION -> text(R.string.crm_cloud_permission)
+        CloudRestoreFailure.OTHER -> text(if (query) R.string.crm_cloud_query_failed else R.string.crm_cloud_read_failed)
+    }
+
+    private fun cloudRestoreMessage(snapshot: CloudRestoreSnapshot, result: CloudRestoreResult): String {
+        val skipped = snapshot.excluded + result.skipped
+        return when {
+            result.conflicts > 0 -> text(R.string.crm_cloud_restore_conflicts, result.restored.size, skipped, result.conflicts)
+            !result.hasRestored -> text(R.string.crm_cloud_restore_skipped, skipped)
+            skipped > 0 -> text(R.string.crm_cloud_restore_partial, result.restored.size, skipped)
+            else -> text(R.string.crm_cloud_restore_done, result.restored.size)
+        }
+    }
+
+    private fun clearPendingCloudRestore(ownerUid: String, generation: Long) {
+        if (pendingCloudRestore == PendingCloudRestore(ownerUid, generation)) {
+            pendingCloudRestore = null
+            _showCloudRestoreDialog.value = false
+        }
+    }
+
+    private fun markCloudRestoreCompleted(ownerUid: String, generation: Long) {
+        if (!cloudRestoreIsCurrent(ownerUid, generation)) return
+        hasCheckedCloudBackupForUser = ownerUid
+        sharedPrefs.edit().putBoolean("cloud_restore_completed_$ownerUid", true).apply()
+        clearPendingCloudRestore(ownerUid, generation)
+    }
+
     fun queryCloudBackupStatus(onComplete: (Boolean, String, Int?) -> Unit) {
-        val currentUser = FirebaseAuth.getInstance().currentUser
-        if (currentUser == null || currentUser.isAnonymous || currentUser.uid.isBlank()) {
-            onComplete(false, text(R.string.crm_cloud_auth), null)
-            return
-        }
-        val uid = currentUser.uid
-        val db = FirebaseFirestore.getInstance()
-        db.collection("users").document(uid).collection("leads")
-            .get(com.google.firebase.firestore.Source.SERVER)
-            .addOnSuccessListener { querySnapshot ->
-                if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_query_failed), null); return@addOnSuccessListener }
-                if (querySnapshot != null && !querySnapshot.isEmpty) {
-                    val count = querySnapshot.documents.count { doc ->
-                        try { cloudLead(doc.id, doc.data, uid) != null } catch (_: Exception) { false }
+        val uid = cloudRestoreOwner()
+        if (uid == null) { onComplete(false, text(R.string.crm_cloud_auth), null); return }
+        val generation = cloudRestoreGeneration.get()
+        viewModelScope.launch(Dispatchers.IO) {
+            val outcome = cloudRestoreFlow.query(uid) { cloudRestoreIsCurrent(uid, generation) }
+            withContext(Dispatchers.Main) {
+                when (outcome) {
+                    is CloudRestoreOutcome.Query -> {
+                        if (!cloudRestoreIsCurrent(uid, generation)) { onComplete(false, text(R.string.crm_cloud_restore_aborted), null); return@withContext }
+                        val count = outcome.snapshot.records.size
+                        setCloudCustomerCountForOwner(uid, count)
+                        onComplete(true, cloudAvailabilityMessage(outcome.snapshot), count)
                     }
-                    setTotalCloudCustomers(count)
-                    val drafts = querySnapshot.documents.count { doc -> com.example.sync.remote.RemoteLeadMapper.mapToRemoteLeadRecord(doc.id, doc.data).isDraft }
-                    onComplete(true, if (count == 0 && drafts > 0) text(R.string.crm_cloud_drafts_only) else if (count == 0) text(R.string.crm_cloud_not_found) else if (drafts > 0) text(R.string.crm_cloud_found_drafts, count, drafts) else text(R.string.crm_cloud_found, count), count)
-                } else {
-                    setTotalCloudCustomers(0)
-                    onComplete(true, text(R.string.crm_cloud_not_found), 0)
+                    is CloudRestoreOutcome.ReadFailed -> {
+                        if (!cloudRestoreIsCurrent(uid, generation)) { onComplete(false, text(R.string.crm_cloud_restore_aborted), null); return@withContext }
+                        setCloudCustomerCountForOwner(uid, null)
+                        onComplete(false, cloudReadError(outcome.failure, query = true), null)
+                    }
+                    CloudRestoreOutcome.AccountChanged -> onComplete(false, text(R.string.crm_cloud_restore_aborted), null)
+                    else -> onComplete(false, text(R.string.crm_cloud_query_failed), null)
                 }
             }
-            .addOnFailureListener { _ ->
-                if (FirebaseAuth.getInstance().currentUser?.uid == uid) setTotalCloudCustomers(null)
-                onComplete(false, text(R.string.crm_cloud_query_failed), null)
-            }
+        }
     }
 
-    private fun cloudLead(docId: String, data: Map<String, Any?>?, ownerUid: String): com.example.sync.model.RemoteLeadRecord? =
-        if (ownerUid.isBlank()) null else com.example.sync.remote.RemoteLeadMapper.restorableRecord(docId, data, ownerUid)
+    fun manualRestoreFromCloud(onComplete: (Boolean, String) -> Unit) = manualRestoreFromCloud(cloudRestoreOwner(), onComplete)
 
-    private suspend fun restoreCloudLeads(ownerUid: String, records: List<com.example.sync.model.RemoteLeadRecord>): List<LeadEntity> = database.withTransaction {
-        val active = FirebaseAuth.getInstance().currentUser
-        require(active != null && !active.isAnonymous && active.uid == ownerUid) { "The active account changed" }
-        val mobiles = database.leadDao.getAllLeadsList(ownerUid).filterNot { it.isDraft }.sortedByDescending { it.id }
-            .associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
-        val eligible = mutableListOf<LeadEntity>()
-        val remoteById = mutableMapOf<String, com.example.sync.model.RemoteLeadRecord>()
-        for (record in records.sortedBy { it.id }) {
-            if (!com.example.sync.DraftSyncPolicy.canRestoreRemote(record.isDraft, record.deleted)) continue
-            val lead = com.example.sync.remote.RemoteLeadMapper.remoteRecordToLeadEntity(record, ownerUid)
-            val local = database.leadDao.getLeadById(lead.id, ownerUid)
-            val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, ownerUid)
-            val pending = database.syncDao.getPendingMutationsForEntity(ownerUid, "LEAD", lead.id)
-            if (local?.isDraft == true || meta?.deleted == true || pending.any { it.operation == "DELETE" || it.operation == "UPSERT" } || meta?.syncState == "PENDING") continue
-            if (local != null && local != lead && (local.timestamp > lead.timestamp || local.notesUpdatedAt > lead.notesUpdatedAt || local.reminderUpdatedAt > lead.reminderUpdatedAt)) continue
-            if (local != null && local != lead && lead.timestamp == 0L && local.timestamp > 0L) continue
-            val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
-            val matching = mobiles[mobile]
-            if (matching != null && matching.id != lead.id) continue
-            mobiles[mobile] = lead
-            eligible.add(lead)
-            remoteById[lead.id] = record
-        }
-        if (eligible.isNotEmpty()) repository.insertLeads(eligible, com.example.sync.LeadWriteOrigin.REMOTE_RESTORE)
-        for (lead in eligible) {
-            val record = remoteById.getValue(lead.id)
-            val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, ownerUid) ?: continue
-            val remoteTime = record.updatedAt.takeIf { it > 0L } ?: record.timestamp.takeIf { it > 0L }
-            database.leadSyncMetadataDao.insertOrUpdate(meta.copy(
-                localUpdatedAt = remoteTime ?: meta.localUpdatedAt,
-                remoteUpdatedAt = remoteTime ?: meta.remoteUpdatedAt,
-                serverVersion = record.serverVersion,
-                originDeviceId = record.deviceId.ifBlank { meta.originDeviceId }
-            ))
-        }
-        val after = FirebaseAuth.getInstance().currentUser
-        require(after != null && !after.isAnonymous && after.uid == ownerUid) { "The active account changed" }
-        eligible
-    }
-
-    fun manualRestoreFromCloud(onComplete: (Boolean, String) -> Unit) {
-        val currentUser = FirebaseAuth.getInstance().currentUser
-        if (currentUser == null || currentUser.isAnonymous || currentUser.uid.isBlank()) {
-            onComplete(false, text(R.string.crm_cloud_auth))
-            return
-        }
-        val uid = currentUser.uid
-        val db = FirebaseFirestore.getInstance()
-        db.collection("users").document(uid).collection("leads")
-            .get(com.google.firebase.firestore.Source.SERVER)
-            .addOnSuccessListener { querySnapshot ->
-                if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_restore_aborted)); return@addOnSuccessListener }
-                if (querySnapshot != null && !querySnapshot.isEmpty) {
-                    val leads = querySnapshot.documents.mapNotNull { doc ->
-                        try { cloudLead(doc.id, doc.data, uid) } catch (_: Exception) { null }
+    fun manualRestoreFromCloud(expectedOwnerUid: String?, onComplete: (Boolean, String) -> Unit) {
+        val uid = cloudRestoreOwner()
+        if (uid == null || expectedOwnerUid.isNullOrBlank()) { onComplete(false, text(R.string.crm_cloud_auth)); return }
+        if (expectedOwnerUid != uid) { onComplete(false, text(R.string.crm_cloud_restore_aborted)); return }
+        val generation = cloudRestoreGeneration.get()
+        viewModelScope.launch(Dispatchers.IO) {
+            val outcome = cloudRestoreFlow.restore(uid) { cloudRestoreIsCurrent(uid, generation) }
+            withContext(Dispatchers.Main) {
+                when (outcome) {
+                    is CloudRestoreOutcome.Restored -> {
+                        if (!cloudRestoreIsCurrent(uid, generation)) { onComplete(false, text(R.string.crm_cloud_restore_aborted)); return@withContext }
+                        if (outcome.result.hasRestored) markCloudRestoreCompleted(uid, generation)
+                        else clearPendingCloudRestore(uid, generation)
+                        onComplete(outcome.result.hasRestored, cloudRestoreMessage(outcome.snapshot, outcome.result))
                     }
-                    if (leads.isNotEmpty()) {
-                        viewModelScope.launch(Dispatchers.IO) {
-                            try {
-                                val activeUser = FirebaseAuth.getInstance().currentUser
-                                if (activeUser == null || activeUser.isAnonymous || activeUser.uid != uid) {
-                                    withContext(Dispatchers.Main) {
-                                        onComplete(false, text(R.string.crm_cloud_restore_aborted))
-                                    }
-                                    return@launch
-                                }
-                                val filteredLeads = restoreCloudLeads(uid, leads)
-                                if (filteredLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), filteredLeads) }
-                                withContext(Dispatchers.Main) {
-                                    if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_restore_aborted)); return@withContext }
-                                    _showCloudRestoreDialog.value = false
-                                    pendingCloudLeads = emptyList()
-                                    hasCheckedCloudBackupForUser = uid
-                                    sharedPrefs.edit().putBoolean("cloud_restore_completed_$uid", true).apply()
-                                    val skipped = leads.size - filteredLeads.size
-                                    onComplete(true, text(R.string.crm_cloud_restore_done, filteredLeads.size, skipped))
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                com.example.util.SafeDiagnostics.e("FirestoreSync", "Failed to insert restored leads", e)
-                                withContext(Dispatchers.Main) {
-                                    onComplete(false, text(R.string.crm_cloud_restore_failed))
-                                }
-                            }
-                        }
-                    } else {
-                        onComplete(false, text(R.string.crm_cloud_not_found))
+                    is CloudRestoreOutcome.Empty -> {
+                        if (cloudRestoreIsCurrent(uid, generation)) clearPendingCloudRestore(uid, generation)
+                        onComplete(false, cloudAvailabilityMessage(outcome.snapshot))
                     }
-                } else {
-                    onComplete(false, text(R.string.crm_cloud_not_found))
+                    is CloudRestoreOutcome.ReadFailed -> {
+                        com.example.util.SafeDiagnostics.e("FirestoreSync", "Cloud restore read failed", outcome.error)
+                        onComplete(false, if (cloudRestoreIsCurrent(uid, generation)) cloudReadError(outcome.failure, query = false) else text(R.string.crm_cloud_restore_aborted))
+                    }
+                    is CloudRestoreOutcome.WriteFailed -> {
+                        com.example.util.SafeDiagnostics.e("FirestoreSync", "Cloud restore write failed", outcome.error)
+                        onComplete(false, if (cloudRestoreIsCurrent(uid, generation)) text(R.string.crm_cloud_restore_failed) else text(R.string.crm_cloud_restore_aborted))
+                    }
+                    CloudRestoreOutcome.AccountChanged -> onComplete(false, text(R.string.crm_cloud_restore_aborted))
+                    CloudRestoreOutcome.Busy -> onComplete(false, text(R.string.crm_cloud_restore_busy))
+                    else -> onComplete(false, text(R.string.crm_cloud_restore_failed))
                 }
             }
-            .addOnFailureListener { _ ->
-                onComplete(false, text(R.string.crm_cloud_read_failed))
-            }
+        }
     }
-
-    private var hasCheckedCloudBackupForUser: String? = null
-    private var pendingCloudLeads: List<com.example.sync.model.RemoteLeadRecord> = emptyList()
-    private var lastUserId: String? = null
 
     fun checkForCloudBackup(userId: String) {
-        val currentUser = FirebaseAuth.getInstance().currentUser
-        if (currentUser == null || currentUser.isAnonymous || currentUser.uid != userId) {
-            return
-        }
+        if (userId.isBlank() || cloudRestoreOwner() != userId) return
+        val generation = cloudRestoreGeneration.get()
         lastUserId = userId
-        val isRestored = sharedPrefs.getBoolean("cloud_restore_completed_$userId", false)
-        if (isRestored || hasCheckedCloudBackupForUser == userId) {
-            hasCheckedCloudBackupForUser = userId
-            return
-        }
-        
-        val db = FirebaseFirestore.getInstance()
-        db.collection("users").document(userId).collection("leads")
-            .get(com.google.firebase.firestore.Source.SERVER)
-            .addOnSuccessListener { querySnapshot ->
-                if (FirebaseAuth.getInstance().currentUser?.uid != userId) return@addOnSuccessListener
-                if (querySnapshot != null && !querySnapshot.isEmpty) {
-                    val leads = querySnapshot.documents.mapNotNull { doc ->
-                        try { cloudLead(doc.id, doc.data, userId) } catch (_: Exception) { null }
-                    }
-                    if (leads.isNotEmpty()) {
-                        pendingCloudLeads = leads
-                        hasCheckedCloudBackupForUser = userId
-                        _showCloudRestoreDialog.value = true
-                    } else {
-                        hasCheckedCloudBackupForUser = userId
-                        com.example.util.SafeDiagnostics.d("FirestoreSync", "No cloud backup found for active account")
-                    }
-                } else {
-                    hasCheckedCloudBackupForUser = userId
-                    com.example.util.SafeDiagnostics.d("FirestoreSync", "No cloud backup found for active account")
-                }
-            }
-            .addOnFailureListener { e ->
-                com.example.util.SafeDiagnostics.e("FirestoreSync", "Error checking cloud backup", e)
-            }
-    }
-
-    fun performCloudRestore() {
-        val leadsToRestore = pendingCloudLeads
-        val currentUser = FirebaseAuth.getInstance().currentUser
-        val uid = lastUserId ?: currentUser?.uid ?: ""
-        if (currentUser == null || currentUser.isAnonymous || currentUser.uid != uid) {
-            _showCloudRestoreDialog.value = false
-            pendingCloudLeads = emptyList()
-            return
-        }
-
-        if (leadsToRestore.isNotEmpty() && uid.isNotBlank()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val activeUser = FirebaseAuth.getInstance().currentUser
-                    if (activeUser == null || activeUser.isAnonymous || activeUser.uid != uid) {
-                        return@launch
-                    }
-                    val filteredLeads = restoreCloudLeads(uid, leadsToRestore)
-                    if (filteredLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), filteredLeads) }
-                    withContext(Dispatchers.Main) {
-                        if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
-                            _showCloudRestoreDialog.value = false
-                            pendingCloudLeads = emptyList()
-                            sharedPrefs.edit().putBoolean("cloud_restore_completed_$uid", true).apply()
-                            android.widget.Toast.makeText(getApplication(), getApplication<Application>().getString(R.string.vm_restore_done), android.widget.Toast.LENGTH_SHORT).show()
+        if (sharedPrefs.getBoolean("cloud_restore_completed_$userId", false) || hasCheckedCloudBackupForUser == userId || cloudBackupCheckInFlight == generation) return
+        cloudBackupCheckInFlight = generation
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val outcome = cloudRestoreFlow.query(userId) { cloudRestoreIsCurrent(userId, generation) }
+                withContext(Dispatchers.Main) {
+                    if (!cloudRestoreIsCurrent(userId, generation)) return@withContext
+                    when (outcome) {
+                        is CloudRestoreOutcome.Query -> {
+                            hasCheckedCloudBackupForUser = userId
+                            cloudBackupCheckErrorShown = null
+                            setCloudCustomerCountForOwner(userId, outcome.snapshot.records.size)
+                            if (outcome.snapshot.records.isNotEmpty()) {
+                                pendingCloudRestore = PendingCloudRestore(userId, generation)
+                                _showCloudRestoreDialog.value = true
+                            } else {
+                                clearPendingCloudRestore(userId, generation)
+                            }
                         }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    withContext(Dispatchers.Main) {
-                        if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
-                            _showCloudRestoreDialog.value = false
-                            android.widget.Toast.makeText(getApplication(), text(R.string.crm_cloud_restore_failed), android.widget.Toast.LENGTH_SHORT).show()
+                        is CloudRestoreOutcome.ReadFailed -> {
+                            setCloudCustomerCountForOwner(userId, null)
+                            com.example.util.SafeDiagnostics.e("FirestoreSync", "Automatic cloud backup check failed", outcome.error)
+                            if (cloudBackupCheckErrorShown != (userId to outcome.failure)) {
+                                cloudBackupCheckErrorShown = userId to outcome.failure
+                                android.widget.Toast.makeText(getApplication(), cloudReadError(outcome.failure, query = true), android.widget.Toast.LENGTH_LONG).show()
+                            }
                         }
+                        else -> Unit
                     }
                 }
+            } finally {
+                if (cloudBackupCheckInFlight == generation) cloudBackupCheckInFlight = null
             }
-        } else {
-            _showCloudRestoreDialog.value = false
         }
     }
 
-    fun skipCloudRestore() {
+    fun performCloudRestore() = performCloudRestore(pendingCloudRestore?.ownerUid ?: cloudRestoreOwner())
+
+    fun performCloudRestore(expectedOwnerUid: String?) {
+        val pending = pendingCloudRestore
+        val uid = cloudRestoreOwner()
+        if (pending == null || uid == null || expectedOwnerUid != uid || pending.ownerUid != uid || !cloudRestoreIsCurrent(pending.ownerUid, pending.generation)) {
+            if (pending != null && pending.ownerUid == expectedOwnerUid) clearPendingCloudRestore(pending.ownerUid, pending.generation)
+            else if (pending == null) _showCloudRestoreDialog.value = false
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val outcome = cloudRestoreFlow.restore(uid) { cloudRestoreIsCurrent(uid, pending.generation) }
+            withContext(Dispatchers.Main) {
+                when (outcome) {
+                    is CloudRestoreOutcome.Restored -> {
+                        if (!cloudRestoreIsCurrent(uid, pending.generation)) return@withContext
+                        if (outcome.result.hasRestored) markCloudRestoreCompleted(uid, pending.generation)
+                        else clearPendingCloudRestore(uid, pending.generation)
+                        android.widget.Toast.makeText(getApplication(), cloudRestoreMessage(outcome.snapshot, outcome.result), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    is CloudRestoreOutcome.Empty -> {
+                        if (cloudRestoreIsCurrent(uid, pending.generation)) {
+                            clearPendingCloudRestore(uid, pending.generation)
+                            android.widget.Toast.makeText(getApplication(), cloudAvailabilityMessage(outcome.snapshot), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    is CloudRestoreOutcome.ReadFailed -> {
+                        com.example.util.SafeDiagnostics.e("FirestoreSync", "Prompted cloud restore read failed", outcome.error)
+                        if (cloudRestoreIsCurrent(uid, pending.generation)) {
+                            android.widget.Toast.makeText(getApplication(), cloudReadError(outcome.failure, query = false), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    is CloudRestoreOutcome.WriteFailed -> {
+                        com.example.util.SafeDiagnostics.e("FirestoreSync", "Prompted cloud restore write failed", outcome.error)
+                        if (cloudRestoreIsCurrent(uid, pending.generation)) {
+                            android.widget.Toast.makeText(getApplication(), text(R.string.crm_cloud_restore_failed), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    CloudRestoreOutcome.AccountChanged -> {
+                        clearPendingCloudRestore(uid, pending.generation)
+                        android.widget.Toast.makeText(getApplication(), text(R.string.crm_cloud_restore_aborted), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    CloudRestoreOutcome.Busy -> if (cloudRestoreIsCurrent(uid, pending.generation)) {
+                        android.widget.Toast.makeText(getApplication(), text(R.string.crm_cloud_restore_busy), android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun skipCloudRestore() = skipCloudRestore(pendingCloudRestore?.ownerUid ?: lastUserId)
+
+    fun skipCloudRestore(expectedOwnerUid: String?) {
+        val pending = pendingCloudRestore
+        val userId = cloudRestoreOwner()
+        if (expectedOwnerUid != null && expectedOwnerUid != userId) return
+        if (pending != null && pending.ownerUid != expectedOwnerUid) return
         _showCloudRestoreDialog.value = false
-        pendingCloudLeads = emptyList()
-        val current = FirebaseAuth.getInstance().currentUser
-        val userId = current?.takeUnless { it.isAnonymous }?.uid
-        if (!userId.isNullOrBlank() && (lastUserId == null || lastUserId == userId)) {
+        pendingCloudRestore = null
+        if (userId != null && expectedOwnerUid == userId && ((pending != null && cloudRestoreIsCurrent(userId, pending.generation)) ||
+                (pending == null && lastUserId == userId))) {
             hasCheckedCloudBackupForUser = userId
             sharedPrefs.edit().putBoolean("cloud_restore_completed_$userId", true).apply()
         }
     }
 
-    fun resetCloudRestoreCheck(ownerUid: String? = FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous }?.uid) {
+    fun resetCloudRestoreCheck(ownerUid: String? = cloudRestoreOwner()) {
         if (!ownerUid.isNullOrBlank()) {
             sharedPrefs.edit().remove("cloud_restore_completed_$ownerUid").remove("cloud_restore_handled_$ownerUid").apply()
+            val active = cloudRestoreOwner()
+            if (active != null && active != ownerUid) return
         }
+        cloudRestoreGeneration.incrementAndGet()
         hasCheckedCloudBackupForUser = null
-        pendingCloudLeads = emptyList()
+        pendingCloudRestore = null
+        lastUserId = null
+        cloudBackupCheckInFlight = null
+        cloudBackupCheckErrorShown = null
         _showCloudRestoreDialog.value = false
     }
 
