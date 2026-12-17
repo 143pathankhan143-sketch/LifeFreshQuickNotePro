@@ -96,6 +96,15 @@ class LocalBackupCodecTest {
         assertEquals(1, LocalBackupCodec.parse(array.toString(), "synthetic-owner").records.single().logs.size)
     }
 
+    @Test fun equivalentOffsetHistoryIsDeduplicatedWithoutRewritingTheFirstSpelling() {
+        val first = JSONObject().apply { put("callTime", "2026-12-16T13:30:00+05:30"); put("outcome", "answered"); put("note", "Synthetic") }
+        val equivalent = JSONObject().apply { put("callTime", "2026-12-16T08:00:00.000Z"); put("outcome", "ANSWERED"); put("note", "Synthetic") }
+        val array = JSONArray().put(JSONObject().apply { put("id", "id"); put("name", "Synthetic"); put("mobile", "9876543210"); put("callLogs", JSONArray().put(first).put(equivalent)) })
+        val parsed = LocalBackupCodec.parse(array.toString(), "synthetic-owner")
+        assertEquals(listOf("2026-12-16T13:30:00+05:30"), parsed.records.single().logs.map { it.callTime })
+        assertEquals(1, parsed.records.single().logs.size)
+    }
+
     @Test fun exportRejectsLeadPerLeadAndTotalCallLogLimitsBeforeSerialization() {
         val leads = List(LocalBackupCodec.MAX_RECORDS + 1) { lead("lead-$it", "synthetic-owner") }
         assertError(BackupError.TOO_MANY_RECORDS) { LocalBackupCodec.encode(leads, emptyList()) }

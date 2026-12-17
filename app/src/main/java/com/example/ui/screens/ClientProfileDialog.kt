@@ -42,6 +42,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.example.R
+import com.example.data.calls.CallTimestamp
 import com.example.data.database.LeadEntity
 import com.example.ui.viewmodel.CRMViewModel
 import kotlinx.coroutines.launch
@@ -63,11 +64,11 @@ fun ClientProfileDialog(
     var showAddReminderDialog by remember { mutableStateOf(false) }
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var showCallOutcomeDialog by remember { mutableStateOf(false) }
-    var callLogs by remember { mutableStateOf<List<com.example.data.database.CallLogEntity>>(emptyList()) }
-    var callLogsTick by remember { mutableStateOf(0) }
+    var callLogs by remember(lead.ownerUid, lead.id) { mutableStateOf<List<com.example.data.database.CallLogEntity>>(emptyList()) }
+    var callLogsTick by remember(lead.ownerUid, lead.id) { mutableStateOf(0) }
 
-    LaunchedEffect(lead.id, callLogsTick) {
-        callLogs = viewModel.loadCallLogs(lead.id)
+    LaunchedEffect(lead.ownerUid, lead.id, lead.lastCall, callLogsTick) {
+        callLogs = viewModel.loadCallLogs(lead.id, lead.ownerUid)
     }
 
     // Parse raw diseases for save operations
@@ -178,16 +179,9 @@ fun ClientProfileDialog(
         }
 
         if (!lead.lastCall.isNullOrEmpty()) {
-            val callTime = try {
-                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-                    .parse(lead.lastCall)
-                    ?.time
-                    ?: 0L
-            } catch (_: Exception) {
-                0L
-            }
+            val callTime = CallTimestamp.parse(lead.lastCall)
 
-            if (callTime > 0L) {
+            if (callTime != null) {
                 events.add(
                     TimelineEventItem(
                         title = context.getString(R.string.profile_evt_call),
@@ -912,13 +906,8 @@ fun ClientProfileDialog(
                                                 )
                                                 Text(
                                                     text = remember(entry.callTime) {
-                                                        val callMillis = try {
-                                                            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-                                                                .parse(entry.callTime)?.time ?: 0L
-                                                        } catch (e: Exception) {
-                                                            0L
-                                                        }
-                                                        if (callMillis > 0L) {
+                                                        val callMillis = CallTimestamp.parse(entry.callTime)
+                                                        if (callMillis != null) {
                                                             formatDateStr(callMillis) + " • " + formatTimeStr(callMillis)
                                                         } else {
                                                             entry.callTime.take(16).replace('T', ' ')

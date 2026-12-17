@@ -38,6 +38,19 @@ class CallLogHistoryTest {
         assertEquals(listOf("other-lead"), database.callLogDao.getLogsForLead("owner-a", "other").map { it.id })
     }
 
+    @Test fun offsetsAreSortedByInstantBeforeTheFiftyRowLimitAndInvalidDatesStayLast() = runBlocking {
+        for (minute in 0..59) database.callLogDao.insert(log("owner-a", "log-$minute", "shared", minute))
+        database.callLogDao.insert(CallLogEntity("owner-a", "latest-offset", "shared", "2026-01-01T00:59:00-01:00", "answered"))
+        database.callLogDao.insert(CallLogEntity("owner-a", "other-latest", "shared", "2026-01-01T01:00:00Z", "answered"))
+        database.callLogDao.insert(CallLogEntity("owner-a", "invalid", "shared", "not-a-date", "answered"))
+        val logs = database.callLogDao.getLogsForLead("owner-a", "shared")
+        assertEquals(50, logs.size)
+        assertEquals(listOf("latest-offset", "other-latest", "log-59"), logs.take(3).map { it.id })
+        assertFalse(logs.any { it.id == "invalid" })
+        assertEquals(63, database.callLogDao.getAllForOwner("owner-a").size)
+        assertEquals("invalid", database.callLogDao.getAllForOwner("owner-a").last().id)
+    }
+
     @Test fun orphanAuditIsOwnerScopedAndDoesNotDeleteHistory() = runBlocking {
         database.leadDao.insertLead(lead("owner-a", "shared"))
         database.leadDao.insertLead(lead("owner-b", "other"))

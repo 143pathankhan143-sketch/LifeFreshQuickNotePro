@@ -18,10 +18,10 @@ class LeadRepository(
 
     suspend fun claimUnownedLeads(ownerUid: String): Int = leadDao.claimUnownedLeads(ownerUid)
 
-    suspend fun insertLead(lead: LeadEntity, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER) {
+    suspend fun insertLead(lead: LeadEntity, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER, scheduleSync: Boolean = true) {
         require(lead.ownerUid.isNotBlank()) { "Cannot insert lead with blank ownerUid" }
         if (mutationCoordinator != null) {
-            mutationCoordinator.upsertLead(lead, origin)
+            mutationCoordinator.upsertLead(lead, origin, scheduleSync)
         } else if ((origin != LeadWriteOrigin.REMOTE_SYNC && origin != LeadWriteOrigin.REMOTE_RESTORE) || !lead.isDraft) {
             // Direct DAO construction is reserved for isolated tests/local-only callers.
             leadDao.insertLead(lead)

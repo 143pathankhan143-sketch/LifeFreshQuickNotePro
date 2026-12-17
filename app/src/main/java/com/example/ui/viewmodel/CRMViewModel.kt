@@ -15,6 +15,9 @@ import androidx.room.withTransaction
 import com.example.audio.AlarmSynthesizer
 import com.example.audio.ReminderScheduler
 import com.example.data.database.AppDatabase
+import com.example.data.calls.CallHistoryService
+import com.example.data.calls.CallStatistics
+import com.example.data.calls.CallTimestamp
 import com.example.data.migration.GuestMigrationInvalidException
 import com.example.data.migration.GuestMigrationMode
 import com.example.data.migration.GuestMigrationOwnerChangedException
@@ -84,6 +87,8 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         syncDao = database.syncDao
     )
     private val repository = LeadRepository(database.leadDao, leadSyncMutationCoordinator)
+    private val callStatistics = CallStatistics(database, ::callOwner)
+    private val callHistoryService = CallHistoryService(database, repository, ::callOwner, ::scheduleCallSync)
     private val guestMigrationState = GuestMigrationState(application)
     private val guestMigrationService = GuestMigrationService(database, repository, ::migrationOwner,
         { guestMigrationState.allowsGuestSource(it) }, guestMigrationState)
@@ -123,6 +128,18 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
 
     private fun migrationOwnerMatches(uid: String, guest: Boolean): Boolean =
         migrationOwner()?.let { it.uid == uid && it.isAnonymous == guest } == true
+
+    private fun callOwner(): String? = migrationOwner()?.uid
+
+    private fun scheduleCallSync(ownerUid: String) {
+        try {
+            val owner = migrationOwner() ?: return
+            if (owner.uid != ownerUid || owner.isAnonymous || !com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) return
+            com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), ownerUid)
+        } catch (e: Exception) {
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Call sync scheduling failed", e)
+        }
+    }
 
     fun getLegacyLeadCount(onComplete: (Int) -> Unit) {
         val active = migrationOwner()
@@ -1274,91 +1291,49 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         }
     }
 
-    /** Per-lead call-log counts used by the AI snapshot (refreshed async). */
-    data class LeadCallStats(
-        val total: Int,
-        val last7: Int,
-        val answered7: Int,
-        val noAnswer7: Int,
-        val callback7: Int
-    )
+    data class LeadCallStats(val total: Int, val last7: Int, val answered7: Int, val noAnswer7: Int, val callback7: Int)
 
-    private val _callStatsFlow =
-        MutableStateFlow<Map<String, LeadCallStats>>(emptyMap())
-
-    /** Recomputes call stats from the call_logs table; snapshot uses the
-     *  latest completed load (chat answers may lag by one message). */
-    fun refreshCallStats() {
-        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val uid = _currentUidFlow.value
-                    ?: FirebaseAuth.getInstance().currentUser?.uid
-                    ?: ""
-                if (uid.isBlank()) {
-                    _callStatsFlow.value = emptyMap()
-                    return@launch
-                }
-                val cutoff = System.currentTimeMillis() - 7L * 86_400_000L
-                val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-                val logs = database.callLogDao.getAllForOwnerUnordered(uid)
-                val map = HashMap<String, LeadCallStats>()
-                logs.groupBy { it.leadId }.forEach { (leadId, entries) ->
-                    var l7 = 0
-                    var a7 = 0
-                    var n7 = 0
-                    var c7 = 0
-                    entries.forEach { e ->
-                        val t = try {
-                            isoFmt.parse(e.callTime)?.time ?: 0L
-                        } catch (pe: Exception) {
-                            0L
-                        }
-                        if (t >= cutoff) {
-                            l7++
-                            when (e.outcome) {
-                                "answered" -> a7++
-                                "no_answer" -> n7++
-                                "callback" -> c7++
-                            }
-                        }
-                    }
-                    map[leadId] = LeadCallStats(entries.size, l7, a7, n7, c7)
-                }
-                _callStatsFlow.value = map
-            } catch (e: Exception) {
-                com.example.util.SafeDiagnostics.e("CRMViewModel", "refreshCallStats failed", e)
-            }
+    /** Fresh, owner-scoped call counts. No state from a previous owner is cached. */
+    suspend fun refreshCallStats(): Map<String, LeadCallStats> {
+        if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return emptyMap()
+        val uid = callOwner() ?: return emptyMap()
+        return try {
+            callStatistics.snapshot(uid, System.currentTimeMillis())?.stats?.mapValues { (_, st) ->
+                LeadCallStats(st.total, st.last7, st.answered7, st.noAnswer7, st.callback7)
+            }.orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "refreshCallStats failed", e)
+            emptyMap()
         }
     }
 
-    /**
-     * Builds the compact read-only CRM snapshot that is appended to the AI
-     * system instruction before every request. In-memory only (StateFlow
-     * snapshot) - no database access, so it is safe to call per message.
-     */
-    fun buildCrmSnapshot(): String {
+    /** Read-only snapshot; leads and call history share the same owner-bound Room snapshot. */
+    suspend fun buildCrmSnapshot(): String {
         if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ""
-        val leads = allLeadsList.value
+        val uid = callOwner() ?: return ""
+        val nowMillis = System.currentTimeMillis()
+        val data = try { callStatistics.snapshot(uid, nowMillis) } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "CRM snapshot failed", e)
+            return ""
+        }
+        if (data == null || callOwner() != uid) return ""
+        val leads = data.leads
+        val stats = data.stats
         val full = leads.filter { !it.isDraft }
         val active = full.filter { !it.archived }
         val drafts = leads.filter { it.isDraft }
         val pending = active.count { it.status.equals("Pending", ignoreCase = true) }
         val complete = active.count { it.status.equals("Complete", ignoreCase = true) }
-        val todayStr = getSystemTodayDateStr()
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
         val remToday = active.count { it.reminderDate == todayStr && it.reminderStatus == "Pending" }
         val remOverdue = active.count {
             it.reminderDate.isNotEmpty() && it.reminderDate < todayStr && it.reminderStatus == "Pending"
         }
-        refreshCallStats()
-        val stats = _callStatsFlow.value
-        val nowMillis = System.currentTimeMillis()
-        val isoCallFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-        fun lastCallMillis(lead: LeadEntity): Long = try {
-            lead.lastCall?.let { isoCallFmt.parse(it)?.time } ?: 0L
-        } catch (pe: Exception) {
-            0L
-        }
+        fun lastCallMillis(lead: LeadEntity): Long = CallTimestamp.parse(lead.lastCall) ?: 0L
         fun idleDaysOf(lead: LeadEntity): Long {
             val act = maxOf(
                 lead.timestamp,
@@ -1392,9 +1367,9 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         }
         val remDoneWeek = active.count {
             (it.reminderStatus == "Completed" || it.reminderStatus == "Dismissed") &&
-                it.reminderUpdatedAt >= nowMillis - 7L * 86_400_000L
+                it.reminderUpdatedAt in (nowMillis - CallStatistics.WEEK_MILLIS)..nowMillis
         }
-        sb.append("This week: calls=").append(wCalls)
+        sb.append("Last 7 days (rolling): calls=").append(wCalls)
             .append(" (answered=").append(wAns)
             .append(", no-answer=").append(wNo)
             .append(", callback=").append(wCb)
@@ -1479,7 +1454,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 sb.append('\n')
             }
         }
-        return sb.toString()
+        return if (callOwner() == uid) sb.toString() else ""
     }
 
     private fun diseasesCompact(diseasesJson: String): String {
@@ -1750,14 +1725,11 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
      */
     suspend fun updateLeadFromAIChat(action: com.example.ai.chat.lead.LeadAction): String {
         if (!ReleaseFeatureFlags.AI_FEATURES_ENABLED) return ReleaseFeatureFlags.AI_DISABLED_MESSAGE
-        val uid = _currentUidFlow.value
-            ?: FirebaseAuth.getInstance().currentUser?.uid
-            ?: ""
-        if (uid.isBlank()) return "Lead update ke liye pehle login karo."
+        val uid = callOwner() ?: return "Lead update ke liye pehle login karo."
 
         val (lead, clarification) = findLeadForAI(action, includeArchived = false)
         if (clarification.isNotEmpty()) return clarification
-        if (lead == null) return "Lead nahi mila. Naam ya number dobara check karke try karo."
+        if (lead == null || lead.ownerUid != uid) return "Lead nahi mila. Naam ya number dobara check karke try karo."
 
         var updated = lead
         var reminderChanged = false
@@ -1872,23 +1844,17 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         // 6) Call log from chat ("Rahul ko call kar diya, baat ho gayi"):
         // a history entry plus a fresh lastCall summary. The note the model
         // carries is stored in the log as well as in the lead notes.
-        val callOutcome = when (action.logCallOutcome.trim().lowercase(java.util.Locale.ROOT).replace(' ', '_')) {
-            "answered", "no_answer", "callback" ->
-                action.logCallOutcome.trim().lowercase(java.util.Locale.ROOT).replace(' ', '_')
-            else -> ""
-        }
-        if (callOutcome.isNotEmpty()) {
-            updated = updated.copy(lastCall = currentIsoUtcCallStamp())
-        }
+        val callOutcome = com.example.data.database.CallOutcomes.normalize(action.logCallOutcome.replace(' ', '_')).orEmpty()
+        val leadChanged = updated != lead
 
-        if (updated == lead) {
+        if (!leadChanged && callOutcome.isEmpty()) {
             // Nothing valid was applied - report the warnings (or say so).
             return if (warnings.isNotEmpty()) warnings.joinToString(" ")
             else "Koi change nahi mila apply karne ke liye."
         }
 
         return try {
-            repository.insertLead(updated, com.example.sync.LeadWriteOrigin.LOCAL_AI)
+            if (leadChanged) repository.insertLead(updated, com.example.sync.LeadWriteOrigin.LOCAL_AI)
             if (updated.reminderDate.isEmpty() && lead.reminderDate.isNotEmpty()) {
                 com.example.audio.ReminderScheduler.cancelReminder(
                     getApplication(), updated.ownerUid, updated.id
@@ -1899,27 +1865,19 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             var callLogged = false
             if (callOutcome.isNotEmpty()) {
                 try {
-                    val logUid = updated.ownerUid.ifBlank { uid }
-                    if (logUid.isNotBlank()) {
-                        AppDatabase.getDatabase(getApplication()).callLogDao.insert(
-                            com.example.data.database.CallLogEntity(
-                                ownerUid = logUid,
-                                id = java.util.UUID.randomUUID().toString(),
-                                leadId = updated.id,
-                                callTime = updated.lastCall ?: currentIsoUtcCallStamp(),
-                                outcome = callOutcome,
-                                note = action.note.trim().take(200)
-                            )
-                        )
-                        callLogged = true
-                    }
+                    callLogged = callHistoryService.log(uid, updated.id, callOutcome, action.note)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     com.example.util.SafeDiagnostics.e("CRMViewModel", "AI call log insert failed", e)
                 }
             }
+            if (!leadChanged && !callLogged) return "Update nahi ho saka: Please try again."
             "✅ '${updated.name}' update ho gaya." +
                 (if (callOutcome.isNotEmpty()) if (callLogged) " Call history me bhi log ho gayi." else "" else "") +
                 warnings.joinToString(" ")
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
         } catch (error: Exception) {
             "Update nahi ho saka: Please try again."
         }
@@ -1927,13 +1885,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
 
     /** Days since the lead's last real activity (call, note, reminder or creation). */
     private fun leadIdleDays(lead: LeadEntity): Long {
-        val callMillis = try {
-            lead.lastCall?.let {
-                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).parse(it)?.time
-            } ?: 0L
-        } catch (pe: Exception) {
-            0L
-        }
+        val callMillis = CallTimestamp.parse(lead.lastCall) ?: 0L
         val act = maxOf(lead.timestamp, lead.notesUpdatedAt, lead.reminderUpdatedAt, callMillis)
         return ((System.currentTimeMillis() - act) / 86_400_000L).coerceAtLeast(0L)
     }
@@ -2261,45 +2213,29 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun markCallInitiated(lead: LeadEntity) {
+        val uid = callOwner() ?: return
+        if (lead.ownerUid.isNotBlank() && lead.ownerUid != uid) return
         viewModelScope.launch {
-            val updated = lead.copy(lastCall = currentIsoUtcCallStamp())
-            repository.insertLead(updated)
+            try { callHistoryService.markInitiated(uid, lead.id) } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Call initiation failed", e)
+            }
         }
     }
 
-    /** Shared ISO format for call timestamps (kept identical to lastCall). */
-    private fun currentIsoUtcCallStamp(): String =
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
-
-    /**
-     * Stores a manual call-log entry for the lead (device-local history) and
-     * refreshes the synced `lastCall` summary. Silently ignores a "skip"
-     * (empty outcome) so the caller can always call this after dialing.
-     */
+    /** Records manual call history and refreshes the synced summary in the same Room transaction. */
     fun logCall(lead: LeadEntity, outcome: String, note: String, onLogged: (() -> Unit)? = null) {
         val normalized = com.example.data.database.CallOutcomes.normalize(outcome) ?: return
+        val uid = callOwner() ?: return
+        if (lead.ownerUid.isNotBlank() && lead.ownerUid != uid) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val db = AppDatabase.getDatabase(getApplication())
-                val uid = lead.ownerUid.ifBlank {
-                    com.example.data.ActiveAccountStore.getActiveUid(getApplication())
+                if (callHistoryService.log(uid, lead.id, normalized, note) && callOwner() == uid) {
+                    withContext(Dispatchers.Main) { if (callOwner() == uid) onLogged?.invoke() }
                 }
-                if (uid.isBlank()) return@launch
-                val iso = currentIsoUtcCallStamp()
-                db.callLogDao.insert(
-                    com.example.data.database.CallLogEntity(
-                        ownerUid = uid,
-                        id = java.util.UUID.randomUUID().toString(),
-                        leadId = lead.id,
-                        callTime = iso,
-                        outcome = normalized,
-                        note = note.trim().take(200)
-                    )
-                )
-                if (lead.lastCall == null || lead.lastCall!! < iso) {
-                    repository.insertLead(lead.copy(lastCall = iso))
-                }
-                onLogged?.invoke()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 com.example.util.SafeDiagnostics.e("CRMViewModel", "Call log operation failed", e)
             }
@@ -2307,13 +2243,14 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     /** Newest-first call history of one lead (max 50) for the profile screen. */
-    suspend fun loadCallLogs(leadId: String): List<com.example.data.database.CallLogEntity> {
+    suspend fun loadCallLogs(leadId: String, ownerUid: String? = null): List<com.example.data.database.CallLogEntity> {
         return try {
-            val uid = _currentUidFlow.value
-                ?: FirebaseAuth.getInstance().currentUser?.uid
-                ?: ""
-            if (uid.isBlank()) return emptyList()
-            AppDatabase.getDatabase(getApplication()).callLogDao.getLogsForLead(uid, leadId)
+            val uid = callOwner() ?: return emptyList()
+            if (leadId.isBlank() || (!ownerUid.isNullOrBlank() && ownerUid != uid)) return emptyList()
+            val logs = database.callLogDao.getLogsForLead(uid, leadId)
+            if (callOwner() == uid) logs else emptyList()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             com.example.util.SafeDiagnostics.e("CRMViewModel", "loadCallLogs failed", e)
             emptyList()

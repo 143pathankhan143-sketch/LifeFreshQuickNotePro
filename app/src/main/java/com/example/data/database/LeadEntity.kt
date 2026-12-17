@@ -28,7 +28,7 @@ data class LeadEntity(
     val notes: String = "",
     @ColumnInfo(defaultValue = "0")
     val archived: Boolean = false,
-    val lastCall: String? = null, // ISO-8601 string or null
+    val lastCall: String? = null, // ISO-8601 instant with explicit zone; new writes use UTC Z
     @ColumnInfo(defaultValue = "0")
     val timestamp: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "0")

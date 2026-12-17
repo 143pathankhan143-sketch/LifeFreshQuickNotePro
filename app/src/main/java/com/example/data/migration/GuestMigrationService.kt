@@ -2,6 +2,7 @@ package com.example.data.migration
 
 import androidx.room.withTransaction
 import com.example.data.backup.CallLogReconciliation
+import com.example.data.calls.CallTimestamp
 import com.example.data.database.AppDatabase
 import com.example.data.database.LeadEntity
 import com.example.data.repository.LeadRepository
@@ -16,10 +17,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.text.ParsePosition
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 
 /** The same transfer policy is used for explicit guest moves, guest restoration and legacy claims. */
@@ -293,38 +290,6 @@ class GuestMigrationService(
     }
 
     companion object {
-        private val callPattern = Regex("^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,3}))?(Z|[+-]\\d{2}:?\\d{2})$")
-
-        private fun callMillis(value: String?): Long? {
-            if (value.isNullOrBlank()) return null
-            val match = callPattern.matchEntire(value) ?: return null
-            val zone = match.groupValues[8]
-            val offset = if (zone == "Z") 0 else {
-                val digits = zone.substring(1).replace(":", "")
-                val hours = digits.take(2).toInt()
-                val minutes = digits.takeLast(2).toInt()
-                if (hours > 23 || minutes > 59) return null
-                (if (zone[0] == '-') -1 else 1) * (hours * 60 + minutes) * 60_000
-            }
-            val base = value.substring(0, 19)
-            val fraction = match.groupValues[7].padEnd(3, '0').ifEmpty { "000" }
-            val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US).apply { isLenient = false; timeZone = TimeZone.getTimeZone("UTC") }
-            val position = ParsePosition(0)
-            val parsed = format.parse("$base.$fraction", position) ?: return null
-            return if (position.index == 23) parsed.time - offset else null
-        }
-
-        private fun newerCall(current: String?, candidate: String?): String? {
-            if (candidate.isNullOrBlank()) return current
-            if (current.isNullOrBlank()) return candidate
-            val currentMillis = callMillis(current)
-            val candidateMillis = callMillis(candidate)
-            return when {
-                currentMillis == null && candidateMillis != null -> candidate
-                currentMillis != null && candidateMillis == null -> current
-                currentMillis != null && candidateMillis != null && candidateMillis > currentMillis -> candidate
-                else -> current
-            }
-        }
+        private fun newerCall(current: String?, candidate: String?): String? = CallTimestamp.newer(current, candidate)
     }
 }
