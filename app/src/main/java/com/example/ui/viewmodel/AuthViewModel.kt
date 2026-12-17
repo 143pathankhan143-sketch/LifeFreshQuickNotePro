@@ -118,18 +118,24 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     fun beginAccountSignInFromGuest() {
         val user = auth.currentUser
         if (user == null || !user.isAnonymous || user.uid.isBlank()) {
-            _authState.value = AuthState.Error("Guest session is not active.")
+            _authState.value = AuthState.Error(getApplication<Application>().getString(com.example.R.string.crm_guest_invalid))
             return
         }
 
+        if (!guestTransitionPrefs.edit().putString("pending_guest_owner_uid", user.uid).commit()) {
+            _authState.value = AuthState.Error(getApplication<Application>().getString(com.example.R.string.crm_guest_transition_failed))
+            return
+        }
         _pendingGuestOwnerUid.value = user.uid
-        guestTransitionPrefs.edit().putString("pending_guest_owner_uid", user.uid).apply()
         performLogout(clearPendingGuestTransition = false)
     }
 
     fun clearPendingGuestTransition() {
-        _pendingGuestOwnerUid.value = null
-        guestTransitionPrefs.edit().remove("pending_guest_owner_uid").apply()
+        if (guestTransitionPrefs.edit().remove("pending_guest_owner_uid").commit()) {
+            _pendingGuestOwnerUid.value = null
+        } else {
+            com.example.util.SafeDiagnostics.e("GuestMigration", "Could not clear the guest transition marker", null)
+        }
     }
 
     private fun deletionMessage(message: AccountDeletionMessage): String = getApplication<Application>().getString(when (message) {

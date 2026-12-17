@@ -360,38 +360,59 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     val pendingGuestOwnerUid by authViewModel.pendingGuestOwnerUid.collectAsStateWithLifecycle()
     var showGuestDataChoice by rememberSaveable { mutableStateOf(false) }
     var guestDataLeadCount by rememberSaveable { mutableStateOf(0) }
-    var guestDataTransferBusy by rememberSaveable { mutableStateOf(false) }
+    var guestDataTransferBusy by remember { mutableStateOf(false) }
     var guestDataTransferError by rememberSaveable { mutableStateOf<String?>(null) }
+    var guestDataChoiceOwnerUid by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(currentUser?.uid) {
+        if (guestDataChoiceOwnerUid != null && guestDataChoiceOwnerUid != currentUser?.uid) {
+            showGuestDataChoice = false
+            guestDataTransferBusy = false
+            guestDataTransferError = null
+            guestDataLeadCount = 0
+            guestDataChoiceOwnerUid = null
+        }
+    }
 
     LaunchedEffect(currentUser?.uid, currentUser?.isAnonymous, pendingGuestOwnerUid) {
         val user = currentUser
+        val transition = pendingGuestOwnerUid
+        if (user != null && !user.isAnonymous) viewModel.recoverGuestMigrationSync(user.uid)
         when {
             user == null -> {
                 showGuestDataChoice = false
+                guestDataChoiceOwnerUid = null
+                guestDataTransferBusy = false
                 viewModel.resetCloudRestoreCheck()
             }
             user.isAnonymous -> {
+                showGuestDataChoice = false
+                guestDataChoiceOwnerUid = null
+                guestDataTransferBusy = false
                 // If the user returned to Guest Mode, reconnect any guest workspace that was
                 // intentionally kept separate or was left during a sign-in transition.
                 viewModel.restorePreservedGuestDataIfNeeded(
                     newGuestOwnerUid = user.uid,
-                    transitionGuestOwnerUid = pendingGuestOwnerUid
-                ) { _, _ ->
-                    if (!pendingGuestOwnerUid.isNullOrBlank()) {
-                        authViewModel.clearPendingGuestTransition()
-                    }
+                    transitionGuestOwnerUid = transition
+                ) { success, message ->
+                    if (authViewModel.currentUser.value?.uid != user.uid || authViewModel.pendingGuestOwnerUid.value != transition) return@restorePreservedGuestDataIfNeeded
+                    if (success && !transition.isNullOrBlank()) authViewModel.clearPendingGuestTransition()
+                    else if (!success) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                 }
                 viewModel.resetCloudRestoreCheck()
             }
             !pendingGuestOwnerUid.isNullOrBlank() -> {
                 val guestUid = pendingGuestOwnerUid ?: return@LaunchedEffect
+                guestDataChoiceOwnerUid = user.uid
                 viewModel.getGuestLeadCount(guestUid) { count ->
+                    if (authViewModel.currentUser.value?.uid != user.uid || authViewModel.pendingGuestOwnerUid.value != guestUid) return@getGuestLeadCount
                     guestDataLeadCount = count
                     guestDataTransferError = null
-                    if (count > 0) {
+                    if (count != 0) {
                         showGuestDataChoice = true
                     } else {
                         showGuestDataChoice = false
+                        guestDataChoiceOwnerUid = null
                         authViewModel.clearPendingGuestTransition()
                         viewModel.checkForCloudBackup(user.uid)
                     }
@@ -399,6 +420,8 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             }
             else -> {
                 showGuestDataChoice = false
+                guestDataChoiceOwnerUid = null
+                guestDataTransferBusy = false
                 viewModel.checkForCloudBackup(user.uid)
             }
         }
@@ -852,7 +875,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     // --- DIALOG MODAL LAYOUT OVERLAYS ---
 
     // Guest-to-account transition dialog. Guest data is never merged silently.
-    if (showGuestDataChoice && currentUser != null && currentUser?.isAnonymous == false) {
+    if (showGuestDataChoice && currentUser != null && currentUser?.isAnonymous == false && guestDataChoiceOwnerUid == currentUser?.uid) {
         AlertDialog(
             onDismissRequest = {},
             title = {
@@ -864,7 +887,8 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = stringResource(R.string.main_guest_data_count, guestDataLeadCount)
+                        text = if (guestDataLeadCount >= 0) stringResource(R.string.main_guest_data_count, guestDataLeadCount)
+                            else stringResource(R.string.crm_guest_count_failed)
                     )
                     Text(
                         text = stringResource(R.string.main_guest_data_choose),
@@ -890,9 +914,11 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                         guestDataTransferBusy = true
                         guestDataTransferError = null
                         viewModel.moveGuestDataToAccount(guestUid, accountUid) { success, message ->
+                            if (authViewModel.currentUser.value?.uid != accountUid) return@moveGuestDataToAccount
                             guestDataTransferBusy = false
                             if (success) {
                                 showGuestDataChoice = false
+                                guestDataChoiceOwnerUid = null
                                 authViewModel.clearPendingGuestTransition()
                                 viewModel.checkForCloudBackup(accountUid)
                                 android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
@@ -912,11 +938,15 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                     onClick = {
                         val guestUid = pendingGuestOwnerUid ?: return@OutlinedButton
                         val accountUid = currentUser?.uid ?: return@OutlinedButton
-                        viewModel.keepGuestDataSeparate(guestUid)
-                        showGuestDataChoice = false
-                        guestDataTransferError = null
-                        authViewModel.clearPendingGuestTransition()
-                        viewModel.checkForCloudBackup(accountUid)
+                        if (!viewModel.keepGuestDataSeparate(guestUid)) {
+                            guestDataTransferError = context.getString(R.string.crm_guest_invalid)
+                        } else {
+                            showGuestDataChoice = false
+                            guestDataChoiceOwnerUid = null
+                            guestDataTransferError = null
+                            authViewModel.clearPendingGuestTransition()
+                            viewModel.checkForCloudBackup(accountUid)
+                        }
                     },
                     enabled = !guestDataTransferBusy,
                     modifier = Modifier.testTag("btn_keep_guest_data_separate")

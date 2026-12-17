@@ -176,6 +176,15 @@ fun SettingsTab(
     }
     var showLegacyClaimConfirm by remember { mutableStateOf(false) }
     var legacyLeadCount by remember { mutableStateOf(0) }
+    var legacyClaimBusy by remember { mutableStateOf(false) }
+    var legacyClaimOwnerUid by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentUser?.uid) {
+        if (legacyClaimOwnerUid != null && legacyClaimOwnerUid != currentUser?.uid) {
+            showLegacyClaimConfirm = false
+            legacyClaimBusy = false
+            legacyClaimOwnerUid = null
+        }
+    }
     var showBackupSuccessCard by remember { mutableStateOf(false) }
 
     LaunchedEffect(showBackupSuccessCard) {
@@ -343,8 +352,9 @@ fun SettingsTab(
     LaunchedEffect(currentUser?.uid) { lastSyncError = syncPreferences.getLastSyncError(currentUser?.uid) }
 
     LaunchedEffect(currentUser?.uid, activeSubScreen) {
-        if (activeSubScreen == "cloud" && currentUser != null && !isGuest) {
-            viewModel.getLegacyLeadCount { legacyLeadCount = it }
+        val uid = currentUser?.uid
+        if (activeSubScreen == "cloud" && uid != null && !isGuest) {
+            viewModel.getLegacyLeadCount { count -> if (authViewModel.currentUser.value?.uid == uid) legacyLeadCount = count }
         } else legacyLeadCount = 0
     }
 
@@ -1426,13 +1436,26 @@ fun SettingsTab(
                             }
                         )
 
-                        if (!isGuest && legacyLeadCount > 0) {
+                        if (!isGuest && legacyLeadCount != 0) {
                             PremiumActionCard(
                                 title = stringResource(R.string.settings_legacy_claim_title),
-                                subtitle = stringResource(R.string.settings_legacy_claim_sub, legacyLeadCount),
+                                subtitle = if (legacyLeadCount < 0) stringResource(R.string.settings_legacy_claim_count_failed)
+                                    else stringResource(R.string.settings_legacy_claim_sub, legacyLeadCount),
                                 icon = Icons.Default.Restore,
                                 testTag = "btn_claim_legacy_data",
-                                onClick = { showLegacyClaimConfirm = true }
+                                onClick = {
+                                    if (!legacyClaimBusy) {
+                                        val owner = currentUser?.uid
+                                        if (owner != null) {
+                                            if (legacyLeadCount < 0) {
+                                                viewModel.getLegacyLeadCount { count -> if (authViewModel.currentUser.value?.uid == owner) legacyLeadCount = count }
+                                            } else {
+                                                legacyClaimOwnerUid = owner
+                                                showLegacyClaimConfirm = true
+                                            }
+                                        }
+                                    }
+                                }
                             )
                         }
 
@@ -2745,25 +2768,43 @@ fun SettingsTab(
         )
     }
 
-    if (showLegacyClaimConfirm) {
+    if (showLegacyClaimConfirm && legacyClaimOwnerUid != null && legacyClaimOwnerUid == currentUser?.uid) {
         AlertDialog(
-            onDismissRequest = { showLegacyClaimConfirm = false },
+            onDismissRequest = { if (!legacyClaimBusy) showLegacyClaimConfirm = false },
             title = { Text(stringResource(R.string.settings_legacy_claim_title)) },
-            text = { Text(stringResource(R.string.settings_legacy_claim_msg)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.settings_legacy_claim_msg))
+                    if (legacyClaimBusy) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(stringResource(R.string.settings_legacy_claim_progress))
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = {
-                showLegacyClaimConfirm = false
-                viewModel.claimLegacyLeads { success, count ->
+                val owner = legacyClaimOwnerUid ?: return@TextButton
+                if (legacyClaimBusy || currentUser?.uid != owner) return@TextButton
+                legacyClaimBusy = true
+                viewModel.claimLegacyLeadsDetailed { success, result ->
+                    if (authViewModel.currentUser.value?.uid != owner) return@claimLegacyLeadsDetailed
+                    legacyClaimBusy = false
+                    showLegacyClaimConfirm = false
                     if (success) {
                         legacyLeadCount = 0
                         infoDialogTitle = context.getString(R.string.settings_legacy_claim_title)
-                        infoDialogMessage = context.getString(R.string.settings_legacy_claim_success, count)
+                        infoDialogMessage = if (result != null && result.processed == 0 && result.history > 0) context.getString(R.string.settings_legacy_claim_history_success, result.history)
+                            else context.getString(R.string.settings_legacy_claim_success, result?.processed ?: 0)
+                    } else if (result != null) {
+                        legacyLeadCount = maxOf(1, result.blockedLeads + (if (result.retainedHistory > 0) 1 else 0))
+                        errorDialogMsg = context.getString(R.string.settings_legacy_claim_title)
+                        errorDialogGuidance = context.getString(R.string.settings_legacy_claim_partial, result.processed, result.blockedLeads, result.retainedHistory)
                     } else {
                         errorDialogMsg = context.getString(R.string.settings_legacy_claim_title)
                         errorDialogGuidance = context.getString(R.string.settings_legacy_claim_failed)
                     }
                 }
-            }) { Text(stringResource(R.string.common_confirm)) } },
-            dismissButton = { TextButton(onClick = { showLegacyClaimConfirm = false }) { Text(stringResource(R.string.common_cancel)) } }
+            }, enabled = !legacyClaimBusy) { Text(stringResource(R.string.common_confirm)) } },
+            dismissButton = { TextButton(onClick = { if (!legacyClaimBusy) showLegacyClaimConfirm = false }, enabled = !legacyClaimBusy) { Text(stringResource(R.string.common_cancel)) } }
         )
     }
 
