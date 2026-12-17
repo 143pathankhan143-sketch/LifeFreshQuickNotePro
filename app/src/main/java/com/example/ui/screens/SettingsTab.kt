@@ -128,6 +128,13 @@ fun SettingsTab(
     var showCloudBackupConfirm by remember { mutableStateOf(false) }
     var showDeleteCloudBackupConfirm by remember { mutableStateOf(false) }
     var showCloudRestoreConfirm by remember { mutableStateOf(false) }
+    var cloudRestoreConfirmOwnerUid by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentUser?.uid) {
+        if (cloudRestoreConfirmOwnerUid != null && cloudRestoreConfirmOwnerUid != currentUser?.uid) {
+            showCloudRestoreConfirm = false
+            cloudRestoreConfirmOwnerUid = null
+        }
+    }
     var showLocalExportConfirm by remember { mutableStateOf(false) }
     var showLocalImportConfirm by remember { mutableStateOf(false) }
     var showLegacyClaimConfirm by remember { mutableStateOf(false) }
@@ -1230,6 +1237,8 @@ fun SettingsTab(
                                                         errorDialogGuidance = context.getString(R.string.settings_cloud_guest_actions)
                                                         return@Button
                                                     }
+                                                    val expectedOwner = currentUser?.takeUnless { it.isAnonymous }?.uid
+                                                    if (expectedOwner.isNullOrBlank()) return@Button
                                                     restoreProgressStatus = "Checking cloud backup..."
                                                     viewModel.queryCloudBackupStatus { success, message, count ->
                                                         restoreProgressStatus = null
@@ -1238,8 +1247,9 @@ fun SettingsTab(
                                                             errorDialogGuidance = message
                                                         } else if ((count ?: 0) <= 0) {
                                                             infoDialogTitle = context.getString(R.string.settings_cloud_no_backup)
-                                                            infoDialogMessage = if (message == context.getString(R.string.crm_cloud_drafts_only)) message else context.getString(R.string.settings_cloud_no_backup_desc)
-                                                        } else {
+                                                            infoDialogMessage = message
+                                                        } else if (currentUser?.uid == expectedOwner) {
+                                                            cloudRestoreConfirmOwnerUid = expectedOwner
                                                             showCloudRestoreConfirm = true
                                                         }
                                                     }
@@ -1568,9 +1578,10 @@ fun SettingsTab(
                     Button(
                         onClick = {
                             showLogoutConfirmDialog = false
+                            val owner = currentUser?.uid
                             authViewModel.logout()
                             viewModel.clearInMemoryStateOnSignOut()
-                            viewModel.resetCloudRestoreCheck()
+                            viewModel.resetCloudRestoreCheck(owner)
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
@@ -1594,10 +1605,11 @@ fun SettingsTab(
                         OutlinedButton(
                             onClick = {
                                 showLogoutConfirmDialog = false
+                                val owner = currentUser?.uid
                                 accountDeletionGoogleClient.signOut().addOnCompleteListener { task ->
                                     authViewModel.logout()
                                     viewModel.clearInMemoryStateOnSignOut()
-                                    viewModel.resetCloudRestoreCheck()
+                                    viewModel.resetCloudRestoreCheck(owner)
                                     if (!task.isSuccessful) {
                                         Toast.makeText(
                                             context,
@@ -2319,7 +2331,7 @@ fun SettingsTab(
     // 5. Cloud Restore Confirmation Dialog
     if (showCloudRestoreConfirm) {
         AlertDialog(
-            onDismissRequest = { showCloudRestoreConfirm = false },
+            onDismissRequest = { showCloudRestoreConfirm = false; cloudRestoreConfirmOwnerUid = null },
             shape = RoundedCornerShape(28.dp),
             icon = {
                 Icon(
@@ -2370,25 +2382,18 @@ fun SettingsTab(
             confirmButton = {
                 Button(
                     onClick = {
+                        val owner = cloudRestoreConfirmOwnerUid
                         showCloudRestoreConfirm = false
-                        coroutineScope.launch {
-                            restoreProgressStatus = "Preparing..."
-                            kotlinx.coroutines.delay(600)
-                            restoreProgressStatus = "Restoring..."
-                            kotlinx.coroutines.delay(1000)
-                            viewModel.manualRestoreFromCloud { success, message ->
-                                coroutineScope.launch {
-                                    restoreProgressStatus = "Finalizing..."
-                                    kotlinx.coroutines.delay(500)
-                                    restoreProgressStatus = null
-                                    if (success) {
-                                        successDialogMsg = context.getString(R.string.settings_cloud_restore_complete)
-                                        successDialogTimestamp = message
-                                    } else {
-                                        errorDialogMsg = context.getString(R.string.settings_cloud_sync_error)
-                                        errorDialogGuidance = message
-                                    }
-                                }
+                        cloudRestoreConfirmOwnerUid = null
+                        restoreProgressStatus = "Restoring..."
+                        viewModel.manualRestoreFromCloud(owner) { success, message ->
+                            restoreProgressStatus = null
+                            if (success) {
+                                successDialogMsg = context.getString(R.string.settings_cloud_restore_complete)
+                                successDialogTimestamp = message
+                            } else {
+                                errorDialogMsg = context.getString(R.string.settings_cloud_sync_error)
+                                errorDialogGuidance = message
                             }
                         }
                     },
@@ -2401,7 +2406,7 @@ fun SettingsTab(
             },
             dismissButton = {
                 OutlinedButton(
-                    onClick = { showCloudRestoreConfirm = false },
+                    onClick = { showCloudRestoreConfirm = false; cloudRestoreConfirmOwnerUid = null },
                     shape = RoundedCornerShape(24.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
