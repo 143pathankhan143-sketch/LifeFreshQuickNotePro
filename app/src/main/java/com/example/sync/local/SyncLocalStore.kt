@@ -27,7 +27,8 @@ class SyncLocalStore(
                     localVersion = localVersion,
                     localUpdatedAt = timestampUtc,
                     syncState = "PENDING",
-                    deleted = false
+                    deleted = false,
+                    deletedAt = null
                 )
             )
         } else {
@@ -132,14 +133,19 @@ class SyncLocalStore(
         remoteUpdatedAt: Long?,
         nowUtc: Long
     ) = database.withTransaction {
+        val mutation = syncDao.getMutation(ownerUid, mutationId)
         syncDao.acknowledgeMutation(ownerUid, mutationId, nowUtc)
-        if (!leadId.isNullOrBlank()) {
-            metadataDao.markAcknowledged(
-                leadId = leadId,
-                ownerUid = ownerUid,
-                serverVersion = serverVersion,
-                remoteUpdatedAt = remoteUpdatedAt ?: nowUtc
-            )
+        if (!leadId.isNullOrBlank() && mutation != null) {
+            val metadata = metadataDao.getByLeadId(leadId, ownerUid) ?: return@withTransaction
+            val latestVersion = maxOf(metadata.serverVersion ?: 0L, serverVersion ?: 0L).takeIf { it > 0L || metadata.serverVersion != null || serverVersion != null }
+            val latestRemoteAt = maxOf(metadata.remoteUpdatedAt ?: 0L, remoteUpdatedAt ?: 0L).takeIf { it > 0L || metadata.remoteUpdatedAt != null || remoteUpdatedAt != null }
+            val newerPending = syncDao.getPendingMutationsForEntity(ownerUid, "LEAD", leadId)
+                .any { it.mutationId != mutationId && it.localVersion >= mutation.localVersion }
+            if (metadata.syncState == "LOCAL_ONLY" || metadata.localVersion != mutation.localVersion || newerPending) {
+                metadataDao.insertOrUpdate(metadata.copy(serverVersion = latestVersion, remoteUpdatedAt = latestRemoteAt))
+            } else {
+                metadataDao.markAcknowledged(leadId, ownerUid, latestVersion, latestRemoteAt ?: nowUtc)
+            }
         }
     }
 
@@ -164,8 +170,22 @@ class SyncLocalStore(
         syncDao.quarantineMutation(ownerUid, mutationId, errorClass, errorMessage, nowUtc)
     }
 
-    suspend fun saveConflict(conflict: SyncConflictEntity) {
-        syncDao.insertConflict(conflict)
+    suspend fun releaseClaims(ownerUid: String, mutationIds: List<String>, nowUtc: Long) {
+        if (mutationIds.isNotEmpty()) syncDao.releaseClaims(ownerUid, mutationIds, nowUtc)
+    }
+
+    suspend fun saveConflict(conflict: SyncConflictEntity): Boolean = database.withTransaction {
+        recordConflict(conflict)
+    }
+
+    private suspend fun recordConflict(conflict: SyncConflictEntity): Boolean {
+        val existing = syncDao.getConflict(conflict.ownerUid, conflict.conflictId)
+        if (existing?.resolved == true) return false
+        if (syncDao.insertConflict(conflict) == -1L) {
+            syncDao.refreshUnresolvedConflict(conflict.ownerUid, conflict.conflictId, conflict.localPayload,
+                conflict.remotePayload, conflict.winner, conflict.reason)
+        }
+        return true
     }
 
     suspend fun commitRemotePage(
@@ -180,7 +200,7 @@ class SyncLocalStore(
     ) = database.withTransaction {
         localMergeAction()
         for (conflict in conflicts) {
-            syncDao.insertConflict(conflict)
+            recordConflict(conflict)
         }
         for (mutationId in ackMutationIds) {
             syncDao.acknowledgeMutation(ownerUid, mutationId, nowUtc)

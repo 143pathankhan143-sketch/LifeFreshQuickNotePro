@@ -150,6 +150,18 @@ class SyncLocalStoreTest {
     }
 
     @Test
+    fun acknowledgeOlderMutationDoesNotMarkNewerLocalEditSynced() = runBlocking {
+        val old = syncLocalStore.enqueueLeadUpsert("u1", "lead", "old", 1, 1000L)
+        val newer = syncLocalStore.enqueueLeadUpsert("u1", "lead", "new", 2, 2000L)
+        syncLocalStore.acknowledgeMutation("u1", old.mutationId, "lead", 7L, 3000L, 4000L)
+        val metadata = database.leadSyncMetadataDao.getByLeadId("lead", "u1")!!
+        assertEquals("PENDING", metadata.syncState)
+        assertEquals(2L, metadata.localVersion)
+        assertEquals(7L, metadata.serverVersion)
+        assertEquals("PENDING", database.syncDao.getMutation("u1", newer.mutationId)?.state)
+    }
+
+    @Test
     fun testCommitRemotePageTransactionRollsBackOnFailure() = runBlocking {
         val scope = "leads:user_test"
 

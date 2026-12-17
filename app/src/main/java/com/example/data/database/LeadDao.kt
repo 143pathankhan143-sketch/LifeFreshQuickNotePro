@@ -26,6 +26,9 @@ interface LeadDao {
     @Query("SELECT * FROM leads WHERE ownerUid = :ownerUid")
     suspend fun getAllLeadsList(ownerUid: String): List<LeadEntity>
 
+    @Query("SELECT * FROM leads WHERE ownerUid = :ownerUid AND id != :excludedId AND isDraft = 0 AND mobile LIKE :pattern ORDER BY id ASC")
+    suspend fun getMobileCandidates(ownerUid: String, excludedId: String, pattern: String): List<LeadEntity>
+
     @Query("UPDATE leads SET ownerUid = :ownerUid WHERE ownerUid = '' OR ownerUid IS NULL")
     suspend fun claimUnownedLeads(ownerUid: String): Int
 

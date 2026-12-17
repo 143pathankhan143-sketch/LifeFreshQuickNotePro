@@ -6,92 +6,60 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class FirestoreSyncDataSource(
-    private val firestoreProvider: () -> FirebaseFirestore = { FirebaseFirestore.getInstance() }
+    private val firestoreProvider: () -> FirebaseFirestore = { FirebaseFirestore.getInstance() },
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val ownerActive: (String) -> Boolean = { uid ->
+        try { FirebaseAuth.getInstance().currentUser?.let { !it.isAnonymous && it.uid == uid } == true } catch (_: Exception) { true }
+    }
 ) : RemoteSyncDataSource {
 
     override suspend fun push(
         uid: String,
         mutations: List<RemoteMutation>
     ): PushBatchResult {
-        if (uid.isBlank() || mutations.isEmpty()) {
-            return PushBatchResult(emptyList())
-        }
+        if (mutations.isEmpty()) return PushBatchResult(emptyList())
+        if (uid.isBlank()) return PushBatchResult(mutations.map {
+            PushItemResult(it.mutationId, it.entityId, PushItemStatus.AUTH_REQUIRED, errorMessage = "Authenticated owner required")
+        })
 
         val results = mutableListOf<PushItemResult>()
         val db = firestoreProvider()
         val collectionRef = db.collection("users").document(uid).collection("leads")
 
-        for (mutation in mutations) {
-            if (mutation.operation == "UPSERT" && (mutation.payload["isDraft"] == true || mutation.payload["draft"] == true)) {
-                results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.MALFORMED_LOCAL_MUTATION,
-                    errorMessage = "Local-only draft cannot be uploaded"))
+        for (input in mutations) {
+            val mutation = input.copy(payload = input.payload.toMap())
+            if (!ownerActive(uid)) {
+                results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.AUTH_REQUIRED,
+                    errorMessage = "Authenticated owner required", errorClass = SyncErrorClass.AUTH))
                 continue
             }
-            val docRef = collectionRef.document(mutation.entityId)
+            if (mutation.entityId.isBlank() || mutation.entityId == "." || mutation.entityId == ".." || '/' in mutation.entityId) {
+                results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.MALFORMED_LOCAL_MUTATION,
+                    errorMessage = "Invalid document identifier", errorClass = SyncErrorClass.MALFORMED_DATA))
+                continue
+            }
+            val nowUtc = clock()
             try {
-                val remoteSnapshot = awaitTask(docRef.get(Source.SERVER))
-                val remoteData = remoteSnapshot.data
-                val remoteRecord = if (remoteSnapshot.exists()) {
-                    RemoteLeadMapper.mapToRemoteLeadRecord(remoteSnapshot.id, remoteData)
-                } else null
-
-                if (remoteRecord?.isDraft == true) {
-                    results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.BLOCKED_REMOTE_DRAFT,
-                        errorMessage = "Legacy cloud draft preserved; owner review required before replacing it."))
-                    continue
-                }
-                if (remoteRecord != null && !RemoteLeadMapper.ownerMatches(remoteData, uid)) {
-                    results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.PERMANENT_FAILURE,
-                        errorMessage = "Remote document owner mismatch"))
-                    continue
-                }
-                if (remoteRecord != null && remoteRecord.id != mutation.entityId) {
-                    results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.PERMANENT_FAILURE,
-                        errorMessage = "Remote document identifier mismatch"))
-                    continue
-                }
-                val remoteServerVersion = remoteRecord?.serverVersion ?: 0L
-                val baseServerVersion = mutation.serverVersion ?: 0L
-
-                // Detect push conflict: remote has advanced beyond our base version
-                if (remoteRecord != null && remoteServerVersion > baseServerVersion) {
-                    results.add(
-                        PushItemResult(
-                            mutationId = mutation.mutationId,
-                            entityId = mutation.entityId,
-                            status = PushItemStatus.CONFLICT,
-                            newServerVersion = remoteServerVersion,
-                            remoteUpdatedAt = remoteRecord.updatedAt,
-                            conflictRecord = remoteRecord,
-                            errorMessage = "Remote document has higher server version"
-                        )
-                    )
-                    continue
-                }
-
-                val nextServerVersion = remoteServerVersion + 1L
-                val nowUtc = System.currentTimeMillis()
-
-                val finalPayload = mutation.payload.toMutableMap()
-                finalPayload["serverVersion"] = nextServerVersion
-                finalPayload["updatedAt"] = finalPayload["updatedAt"] ?: nowUtc
-
-                awaitTask(docRef.set(finalPayload))
-
-                results.add(
-                    PushItemResult(
-                        mutationId = mutation.mutationId,
-                        entityId = mutation.entityId,
-                        status = PushItemStatus.ACKNOWLEDGED,
-                        newServerVersion = nextServerVersion,
-                        remoteUpdatedAt = (finalPayload["updatedAt"] as? Long) ?: nowUtc
-                    )
-                )
+                val docRef = collectionRef.document(mutation.entityId)
+                val result = awaitTask(db.runTransaction { transaction ->
+                    if (!ownerActive(uid)) return@runTransaction PushItemResult(mutation.mutationId, mutation.entityId,
+                        PushItemStatus.AUTH_REQUIRED, errorMessage = "Authenticated owner required", errorClass = SyncErrorClass.AUTH)
+                    val snapshot = transaction.get(docRef)
+                    val decision = FirestorePushTransaction.decide(uid, mutation, snapshot.exists(), snapshot.data, nowUtc)
+                    if (decision.write != null) {
+                        if (!ownerActive(uid)) return@runTransaction PushItemResult(mutation.mutationId, mutation.entityId,
+                            PushItemStatus.AUTH_REQUIRED, errorMessage = "Authenticated owner required", errorClass = SyncErrorClass.AUTH)
+                        transaction.set(docRef, decision.write)
+                    }
+                    decision.result
+                })
+                results.add(result)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -101,15 +69,7 @@ class FirestoreSyncDataSource(
                     classification.errorClass == SyncErrorClass.MALFORMED_DATA || !classification.isRetryable -> PushItemStatus.PERMANENT_FAILURE
                     else -> PushItemStatus.RETRYABLE_FAILURE
                 }
-
-                results.add(
-                    PushItemResult(
-                        mutationId = mutation.mutationId,
-                        entityId = mutation.entityId,
-                        status = status,
-                        errorMessage = classification.message
-                    )
-                )
+                results.add(PushItemResult(mutation.mutationId, mutation.entityId, status, errorMessage = classification.message, errorClass = classification.errorClass))
             }
         }
 
@@ -142,25 +102,19 @@ class FirestoreSyncDataSource(
         val records = mutableListOf<RemoteLeadRecord>()
         for (doc in docs) {
             try {
-                val record = RemoteLeadMapper.mapToRemoteLeadRecord(doc.id, doc.data)
                 if (!RemoteLeadMapper.ownerMatches(doc.data, uid)) {
-                    records.add(RemoteLeadRecord(id = doc.id, name = "", mobile = "", schemaVersion = 999))
+                    records.add(RemoteLeadMapper.malformedRecord(doc.id, doc.data, fingerprintContent = false))
                     continue
                 }
-                if (record.id != doc.id) {
+                val record = RemoteLeadMapper.mapToRemoteLeadRecord(doc.id, doc.data)
+                if (!RemoteLeadMapper.documentIdMatches(doc.id, doc.data)) {
                     if (record.isDraft) records.add(record.copy(id = doc.id))
-                    else records.add(RemoteLeadRecord(id = doc.id, name = "", mobile = "", schemaVersion = 999))
+                    else records.add(RemoteLeadMapper.malformedRecord(doc.id, doc.data))
                 } else records.add(record)
-            } catch (e: Exception) {
-                // Return safe malformed fallback so single record failure doesn't crash pull
-                records.add(
-                    RemoteLeadRecord(
-                        id = doc.id,
-                        name = "",
-                        mobile = "",
-                        schemaVersion = 999 // schema mismatch marker for malformed doc
-                    )
-                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                records.add(RemoteLeadMapper.malformedRecord(doc.id, doc.data))
             }
         }
 
@@ -182,6 +136,8 @@ class FirestoreSyncDataSource(
             if (continuation.isActive) continuation.resume(result)
         }.addOnFailureListener { exception ->
             if (continuation.isActive) continuation.resumeWithException(exception)
+        }.addOnCanceledListener {
+            if (continuation.isActive) continuation.cancel(kotlinx.coroutines.CancellationException("Firestore task cancelled"))
         }
     }
 
@@ -191,13 +147,15 @@ class FirestoreSyncDataSource(
                 return when (e.code) {
                     FirebaseFirestoreException.Code.UNAVAILABLE,
                     FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
-                    FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED,
                     FirebaseFirestoreException.Code.ABORTED -> {
                         RetryClassification(
                             isRetryable = true,
                             errorClass = SyncErrorClass.NETWORK,
                             message = "Temporary network error: ${e.code}"
                         )
+                    }
+                    FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED -> {
+                        RetryClassification(true, SyncErrorClass.RATE_LIMIT, "Temporary rate limit: ${e.code}")
                     }
                     FirebaseFirestoreException.Code.UNAUTHENTICATED,
                     FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
@@ -207,11 +165,15 @@ class FirestoreSyncDataSource(
                             message = "Authentication or permission denied: ${e.code}"
                         )
                     }
-                    FirebaseFirestoreException.Code.INVALID_ARGUMENT -> {
+                    FirebaseFirestoreException.Code.INVALID_ARGUMENT,
+                    FirebaseFirestoreException.Code.NOT_FOUND,
+                    FirebaseFirestoreException.Code.ALREADY_EXISTS,
+                    FirebaseFirestoreException.Code.FAILED_PRECONDITION,
+                    FirebaseFirestoreException.Code.OUT_OF_RANGE -> {
                         RetryClassification(
                             isRetryable = false,
                             errorClass = SyncErrorClass.MALFORMED_DATA,
-                            message = "Invalid arguments"
+                            message = "Invalid arguments or document state"
                         )
                     }
                     else -> {
