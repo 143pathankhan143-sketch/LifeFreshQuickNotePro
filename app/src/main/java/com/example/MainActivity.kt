@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.screens.*
+import com.example.data.database.LeadEntity
+import com.example.leads.LeadRouteSupport
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -259,9 +261,9 @@ class MainActivity : ComponentActivity() {
 
                     if (targetUid.isNotBlank() && targetUid == activeUid) {
                         val currentAuthUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-                        if (currentAuthUid == null || currentAuthUid == activeUid) {
+                        if (currentAuthUid != null && currentAuthUid == activeUid) {
                             val lead = db.leadDao.getLeadById(leadId, activeUid)
-                            if (lead != null && lead.ownerUid == activeUid) {
+                            if (LeadRouteSupport.canHandleLeadIntent(lead, activeUid)) {
                                 com.example.audio.ReminderScheduler.activeRingingLead.value = lead
                             }
                         }
@@ -607,8 +609,6 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
         onTap
     } else null
 
-    val allLeads by viewModel.allLeadsList.collectAsStateWithLifecycle()
-
     // Alarm triggers observed from background poll routines
     val ringingLead by viewModel.ringingLead.collectAsStateWithLifecycle()
     val alarmTitle by viewModel.alarmModalTitle.collectAsStateWithLifecycle()
@@ -831,8 +831,14 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                 }
                 dialog("profile/{leadId}") { backStackEntry ->
                     val leadId = backStackEntry.arguments?.getString("leadId")
-                    val lead = allLeads.find { it.id == leadId }
-                    if (lead != null) {
+                    val routeKey = backStackEntry.destination.route ?: "profile/$leadId"
+                    LeadRouteDialog(
+                        leadId = leadId,
+                        activeUid = currentUser?.uid,
+                        routeKey = routeKey,
+                        viewModel = viewModel,
+                        onUnavailable = { navController.popBackStack() }
+                    ) { lead ->
                         ClientProfileDialog(
                             lead = lead,
                             viewModel = viewModel,
@@ -845,8 +851,14 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                 }
                 dialog("edit_lead/{leadId}") { backStackEntry ->
                     val leadId = backStackEntry.arguments?.getString("leadId")
-                    val lead = allLeads.find { it.id == leadId }
-                    if (lead != null) {
+                    val routeKey = backStackEntry.destination.route ?: "edit_lead/$leadId"
+                    LeadRouteDialog(
+                        leadId = leadId,
+                        activeUid = currentUser?.uid,
+                        routeKey = routeKey,
+                        viewModel = viewModel,
+                        onUnavailable = { navController.popBackStack() }
+                    ) { lead ->
                         LeadFormDialog(
                             lead = lead,
                             viewModel = viewModel,
@@ -1048,6 +1060,80 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
     val showChangelog by viewModel.showChangelogDialog.collectAsStateWithLifecycle()
     if (showChangelog) {
         ChangelogDialog(viewModel = viewModel)
+    }
+}
+
+private sealed interface LeadRouteResolution {
+    data object Loading : LeadRouteResolution
+    data class Loaded(val lead: LeadEntity) : LeadRouteResolution
+    data object Missing : LeadRouteResolution
+}
+
+@Composable
+private fun LeadRouteDialog(
+    leadId: String?,
+    activeUid: String?,
+    routeKey: String,
+    viewModel: com.example.ui.viewmodel.CRMViewModel,
+    onUnavailable: () -> Unit,
+    content: @Composable (LeadEntity) -> Unit
+) {
+    var resolution by remember(routeKey, leadId, activeUid) {
+        mutableStateOf<LeadRouteResolution>(LeadRouteResolution.Loading)
+    }
+    var popRequested by remember(routeKey, leadId, activeUid) { mutableStateOf(false) }
+
+    LaunchedEffect(routeKey, leadId, activeUid) {
+        resolution = LeadRouteResolution.Loading
+        popRequested = false
+        val lead = viewModel.getLeadForRoute(leadId)
+        resolution = if (lead != null) LeadRouteResolution.Loaded(lead) else LeadRouteResolution.Missing
+    }
+    LaunchedEffect(resolution, routeKey, leadId, activeUid) {
+        if (resolution is LeadRouteResolution.Missing && !popRequested) {
+            popRequested = true
+            onUnavailable()
+        }
+    }
+
+    when (val currentResolution = resolution) {
+        LeadRouteResolution.Loading -> {
+            Dialog(onDismissRequest = onUnavailable) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp).testTag("lead_route_loading"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        CircularProgressIndicator()
+                        Text(stringResource(R.string.common_loading))
+                    }
+                }
+            }
+        }
+
+        LeadRouteResolution.Missing -> {
+            AlertDialog(
+                onDismissRequest = onUnavailable,
+                title = { Text(stringResource(R.string.lead_route_missing_title), fontWeight = FontWeight.Bold) },
+                text = { Text(stringResource(R.string.lead_route_missing_message)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = onUnavailable,
+                        modifier = Modifier.testTag("btn_lead_route_missing_close")
+                    ) {
+                        Text(stringResource(R.string.common_close))
+                    }
+                },
+                modifier = Modifier.testTag("lead_route_missing")
+            )
+        }
+
+        is LeadRouteResolution.Loaded -> content(currentResolution.lead)
     }
 }
 

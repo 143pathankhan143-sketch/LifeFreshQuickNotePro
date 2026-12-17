@@ -327,7 +327,7 @@ class AIReleaseGateTest {
     @Test
     fun aiScreenAndGlobalVoiceAreNotInitializedInDisabledBuilds() {
         val main = read("app/src/main/java/com/example/MainActivity.kt")
-        val voice = main.substringAfter("val onVoiceMicTap:").substringBefore("val allLeads")
+        val voice = main.substringAfter("val onVoiceMicTap:").substringBefore("// Alarm triggers observed")
         assertTrue(voice.contains("= if (ReleaseFeatureFlags.AI_FEATURES_ENABLED)"))
         assertTrue(voice.contains("} else null"))
         assertTrue(voice.indexOf("if (ReleaseFeatureFlags.AI_FEATURES_ENABLED)") < voice.indexOf("VoiceAppController("))
