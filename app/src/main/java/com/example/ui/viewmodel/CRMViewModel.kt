@@ -15,6 +15,13 @@ import androidx.room.withTransaction
 import com.example.audio.AlarmSynthesizer
 import com.example.audio.ReminderScheduler
 import com.example.data.database.AppDatabase
+import com.example.data.migration.GuestMigrationInvalidException
+import com.example.data.migration.GuestMigrationMode
+import com.example.data.migration.GuestMigrationOwnerChangedException
+import com.example.data.migration.GuestMigrationResult
+import com.example.data.migration.GuestMigrationService
+import com.example.data.migration.GuestMigrationState
+import com.example.sync.SyncUser
 import com.example.data.database.LeadEntity
 import com.example.data.database.AIChatSessionEntity
 import com.example.data.database.AIChatMessageEntity
@@ -60,7 +67,6 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
 
     private val sharedPrefs: SharedPreferences =
         application.getSharedPreferences("lifefresh_prefs", Context.MODE_PRIVATE)
-    private val preservedGuestOwnerKey = "preserved_guest_owner_uid"
     private val cloudRestoreGeneration = java.util.concurrent.atomic.AtomicLong(0)
     @Volatile private var cloudBackupCheckInFlight: Long? = null
     @Volatile private var cloudBackupCheckErrorShown: Pair<String, CloudRestoreFailure>? = null
@@ -78,6 +84,11 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         syncDao = database.syncDao
     )
     private val repository = LeadRepository(database.leadDao, leadSyncMutationCoordinator)
+    private val guestMigrationState = GuestMigrationState(application)
+    private val guestMigrationService = GuestMigrationService(database, repository, ::migrationOwner,
+        { guestMigrationState.allowsGuestSource(it) }, guestMigrationState)
+    private val guestMoveInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val legacyClaimInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     val aiChatRepository by lazy { AIChatRepository(database.aiChatDao) }
 
     private val _currentUidFlow = MutableStateFlow<String?>(FirebaseAuth.getInstance().currentUser?.uid)
@@ -89,7 +100,10 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             if (newUid != _currentUidFlow.value) {
                 _currentUidFlow.value = newUid
                 clearInMemoryStateOnSignOut()
-                if (!newUid.isNullOrBlank()) loadCloudStateForOwner(newUid)
+                if (!newUid.isNullOrBlank()) {
+                    loadCloudStateForOwner(newUid)
+                    recoverGuestMigrationSync(newUid)
+                }
             }
         }
     }
@@ -99,257 +113,185 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         if (uid.isNullOrBlank()) flowOf(emptyList()) else repository.getAllLeads(uid)
     }
 
+    private fun migrationOwner(): SyncUser? {
+        val user = try { FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null } ?: return null
+        if (user.uid.isBlank()) return null
+        val workspace = com.example.data.ActiveAccountStore.getActiveUid(getApplication())
+        if (workspace.isNotBlank() && workspace != user.uid) return null
+        return SyncUser(user.uid, user.isAnonymous)
+    }
+
+    private fun migrationOwnerMatches(uid: String, guest: Boolean): Boolean =
+        migrationOwner()?.let { it.uid == uid && it.isAnonymous == guest } == true
+
     fun getLegacyLeadCount(onComplete: (Int) -> Unit) {
-        val active = FirebaseAuth.getInstance().currentUser
-        if (active == null || active.isAnonymous || active.uid.isBlank()) { onComplete(0); return }
+        val active = migrationOwner()
+        if (active == null || active.isAnonymous) { onComplete(0); return }
         val uid = active.uid
         viewModelScope.launch(Dispatchers.IO) {
-            val count = runCatching { database.leadDao.getAllLeadsList("").size }.getOrDefault(0)
-            withContext(Dispatchers.Main) { if (FirebaseAuth.getInstance().currentUser?.uid == uid) onComplete(count) }
+            val count = try { guestMigrationService.legacyDataCount(uid) } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.example.util.SafeDiagnostics.e("GuestMigration", "Could not count legacy records", e)
+                -1
+            }
+            withContext(Dispatchers.Main) { if (migrationOwnerMatches(uid, false)) onComplete(count) }
         }
     }
 
     /** Legacy data has no owner; it is only assigned after explicit confirmation in Settings. */
     fun claimLegacyLeads(onComplete: (Boolean, Int) -> Unit) {
-        val active = FirebaseAuth.getInstance().currentUser
-        if (active == null || active.isAnonymous || active.uid.isBlank()) { onComplete(false, 0); return }
+        claimLegacyLeadsDetailed { success, result -> onComplete(success, result?.processed ?: 0) }
+    }
+
+    fun claimLegacyLeadsDetailed(onComplete: (Boolean, GuestMigrationResult?) -> Unit) {
+        val active = migrationOwner()
+        if (active == null || active.isAnonymous) { onComplete(false, null); return }
         val uid = active.uid
+        if (!legacyClaimInFlight.compareAndSet(false, true)) { onComplete(false, null); return }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val (moved, processed) = database.withTransaction {
-                    val current = FirebaseAuth.getInstance().currentUser
-                    require(current != null && !current.isAnonymous && current.uid == uid) { "Account changed" }
-                    val unowned = database.leadDao.getAllLeadsList("").sortedBy { it.id }
-                    val target = database.leadDao.getAllLeadsList(uid)
-                    val ids = target.mapTo(mutableSetOf()) { it.id }
-                    val mobiles = target.filterNot { it.isDraft }.sortedByDescending { it.id }.associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
-                    val idMap = mutableMapOf<String, String>()
-                    val leads = mutableListOf<LeadEntity>()
-                    for (lead in unowned) {
-                        val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
-                        val duplicate = if (!lead.isDraft && mobile.isNotBlank()) mobiles[mobile] else null
-                        if (duplicate != null) { idMap[lead.id] = duplicate.id; continue }
-                        val id = if (ids.add(lead.id)) lead.id else UUID.randomUUID().toString().also { ids.add(it) }
-                        idMap[lead.id] = id
-                        val targetLead = lead.copy(ownerUid = uid, id = id)
-                        leads.add(targetLead)
-                        if (!lead.isDraft && mobile.isNotBlank()) mobiles[mobile] = targetLead
-                    }
-                    if (leads.isNotEmpty()) repository.insertLeads(leads, com.example.sync.LeadWriteOrigin.LOCAL_IMPORT, scheduleSync = false)
-                    val oldLogs = database.callLogDao.getAllForOwnerUnordered("")
-                    val existingLogs = database.callLogDao.getAllForOwnerUnordered(uid)
-                    val logs = com.example.data.backup.CallLogReconciliation.forTarget(oldLogs, existingLogs, uid, idMap)
-                    if (logs.isNotEmpty()) database.callLogDao.insertAll(logs)
-                    if (unowned.isNotEmpty()) database.syncDao.quarantinePendingForLocalDrafts("", System.currentTimeMillis())
-                    unowned.forEach { lead -> database.leadDao.deleteLeadById(lead.id, "") }
-                    val after = FirebaseAuth.getInstance().currentUser
-                    require(after != null && !after.isAnonymous && after.uid == uid) { "Account changed" }
-                    leads to unowned.size
-                }
-                if (processed > 0) {
-                    sharedPrefs.edit().putBoolean("legacy_unowned_leads_claimed_$uid", true).apply()
-                    if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
-                        runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), moved) }
-                        if (moved.any { !it.isDraft } && com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) {
-                            runCatching { com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), uid) }
-                        }
-                    }
-                }
-                withContext(Dispatchers.Main) { if (FirebaseAuth.getInstance().currentUser?.uid == uid) onComplete(true, processed) }
+                val result = guestMigrationService.transfer(GuestMigrationMode.LEGACY_TO_ACCOUNT, "", uid)
+                finishGuestMigration(result, GuestMigrationMode.LEGACY_TO_ACCOUNT)
+                val final = if (migrationOwnerMatches(uid, false)) result else result.copy(ownerChanged = true)
+                withContext(Dispatchers.Main) { onComplete(final.complete, final) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                com.example.util.SafeDiagnostics.e("CRMViewModel", "Legacy claim failed", e)
-                withContext(Dispatchers.Main) { if (FirebaseAuth.getInstance().currentUser?.uid == uid) onComplete(false, 0) }
+                com.example.util.SafeDiagnostics.e("GuestMigration", "Legacy claim failed", e)
+                withContext(Dispatchers.Main) { onComplete(false, null) }
+            } finally {
+                legacyClaimInFlight.set(false)
             }
         }
     }
 
     fun getGuestLeadCount(guestOwnerUid: String, onComplete: (Int) -> Unit) {
-        if (guestOwnerUid.isBlank()) {
-            onComplete(0)
-            return
-        }
+        val active = migrationOwner()
+        if (guestOwnerUid.isBlank() || active == null || !guestMigrationState.allowsGuestSource(guestOwnerUid)) { onComplete(0); return }
+        val uid = active.uid
         viewModelScope.launch(Dispatchers.IO) {
-            val count = runCatching { database.leadDao.getAllLeadsList(guestOwnerUid).size }.getOrDefault(0)
-            withContext(Dispatchers.Main) { onComplete(count) }
+            val count = try { guestMigrationService.guestDataCount(guestOwnerUid) } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.example.util.SafeDiagnostics.e("GuestMigration", "Could not count guest records", e)
+                -1
+            }
+            withContext(Dispatchers.Main) { if (migrationOwner()?.uid == uid) onComplete(count) }
         }
     }
 
-    fun keepGuestDataSeparate(guestOwnerUid: String) {
-        if (guestOwnerUid.isBlank()) return
-        sharedPrefs.edit().putString(preservedGuestOwnerKey, guestOwnerUid).apply()
+    fun keepGuestDataSeparate(guestOwnerUid: String): Boolean {
+        val active = migrationOwner()
+        if (guestOwnerUid.isBlank() || active == null || active.isAnonymous || !guestMigrationState.allowsGuestSource(guestOwnerUid)) return false
+        val pending = guestMigrationState.pendingGuest()
+        if (pending != null && pending != guestOwnerUid) return false
+        return guestMigrationState.preserve(guestOwnerUid)
     }
 
-    fun moveGuestDataToAccount(
-        guestOwnerUid: String,
-        targetOwnerUid: String,
-        onComplete: (Boolean, String) -> Unit
-    ) {
-        if (guestOwnerUid.isBlank() || targetOwnerUid.isBlank() || guestOwnerUid == targetOwnerUid) {
-            onComplete(false, text(R.string.crm_guest_invalid))
-            return
+    fun moveGuestDataToAccount(guestOwnerUid: String, targetOwnerUid: String, onComplete: (Boolean, String) -> Unit) {
+        val pending = guestMigrationState.pendingGuest()
+        if (guestOwnerUid.isBlank() || targetOwnerUid.isBlank() || guestOwnerUid == targetOwnerUid ||
+            !migrationOwnerMatches(targetOwnerUid, false) || !guestMigrationState.allowsGuestSource(guestOwnerUid) ||
+            (pending != null && pending != guestOwnerUid)) {
+            onComplete(false, text(R.string.crm_guest_invalid)); return
         }
-        val expectedGuest = getApplication<Application>().getSharedPreferences("lifefresh_guest_transition_prefs", Context.MODE_PRIVATE)
-            .getString("pending_guest_owner_uid", null) ?: sharedPrefs.getString(preservedGuestOwnerKey, null)
-        val target = FirebaseAuth.getInstance().currentUser
-        if (target == null || target.isAnonymous || target.uid != targetOwnerUid || expectedGuest != guestOwnerUid) {
-            onComplete(false, text(R.string.crm_guest_invalid))
-            return
-        }
-
+        if (!guestMoveInFlight.compareAndSet(false, true)) { onComplete(false, text(R.string.crm_guest_busy)); return }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val (movedLeads, sourceLeads) = database.withTransaction {
-                    val targetUser = FirebaseAuth.getInstance().currentUser
-                    require(targetUser != null && !targetUser.isAnonymous && targetUser.uid == targetOwnerUid) { "The active account changed" }
-                    val sourceLeads = database.leadDao.getAllLeadsList(guestOwnerUid).sortedBy { it.id }
-                    val targetLeads = database.leadDao.getAllLeadsList(targetOwnerUid)
-                    val targetById = targetLeads.associateBy { it.id }.toMutableMap()
-                    val targetMobiles = targetLeads.filterNot { it.isDraft }.sortedByDescending { it.id }.associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
-                    val moved = mutableListOf<LeadEntity>()
-                    val idMap = mutableMapOf<String, String>()
-                    for (lead in sourceLeads) {
-                        val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
-                        val duplicate = if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] else null
-                        if (duplicate != null) {
-                            idMap[lead.id] = duplicate.id
-                            continue
-                        }
-                        val id = if (targetById.containsKey(lead.id)) UUID.randomUUID().toString() else lead.id
-                        val targetLead = lead.copy(ownerUid = targetOwnerUid, id = id)
-                        targetById[id] = targetLead
-                        if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] = targetLead
-                        idMap[lead.id] = id
-                        moved.add(targetLead)
-                    }
-                    if (moved.isNotEmpty()) repository.insertLeads(moved, scheduleSync = false)
-                    val guestLogs = database.callLogDao.getAllForOwnerUnordered(guestOwnerUid)
-                    if (guestLogs.isNotEmpty()) {
-                        val existingLogs = database.callLogDao.getAllForOwnerUnordered(targetOwnerUid)
-                        val logs = com.example.data.backup.CallLogReconciliation.forTarget(guestLogs, existingLogs, targetOwnerUid, idMap)
-                        if (logs.isNotEmpty()) database.callLogDao.insertAll(logs)
-                        sourceLeads.forEach { database.callLogDao.deleteForLead(guestOwnerUid, it.id) }
-                    }
-                    if (sourceLeads.isNotEmpty()) database.leadDao.clearLeadsForUser(guestOwnerUid)
-                    val after = FirebaseAuth.getInstance().currentUser
-                    require(after != null && !after.isAnonymous && after.uid == targetOwnerUid) { "The active account changed" }
-                    moved to sourceLeads
+                val result = guestMigrationService.transfer(GuestMigrationMode.GUEST_TO_ACCOUNT, guestOwnerUid, targetOwnerUid)
+                finishGuestMigration(result, GuestMigrationMode.GUEST_TO_ACCOUNT)
+                val ownerChanged = result.ownerChanged || !migrationOwnerMatches(targetOwnerUid, false)
+                val message = when {
+                    ownerChanged && result.hasWork && result.complete -> text(R.string.crm_guest_changed_after_commit)
+                    !result.complete -> text(R.string.crm_guest_move_partial, result.processed, result.added, result.merged, result.blockedLeads, result.retainedHistory)
+                    !result.hasWork -> text(R.string.crm_guest_empty)
+                    result.processed == 0 && result.history > 0 -> text(R.string.crm_guest_history_done, result.history)
+                    else -> text(R.string.crm_guest_move_done, result.processed, result.added, result.merged)
                 }
-                sourceLeads.forEach { runCatching { ReminderScheduler.cancelReminder(getApplication(), guestOwnerUid, it.id) } }
-                if (FirebaseAuth.getInstance().currentUser?.uid == targetOwnerUid) {
-                    if (movedLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), movedLeads) }
-                    if (movedLeads.any { !it.isDraft } && com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) {
-                        runCatching { com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), targetOwnerUid) }
-                    }
-                }
-                if (FirebaseAuth.getInstance().currentUser?.uid == targetOwnerUid && sharedPrefs.getString(preservedGuestOwnerKey, null) == guestOwnerUid) {
-                    sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
-                }
-
-                withContext(Dispatchers.Main) {
-                    if (FirebaseAuth.getInstance().currentUser?.uid != targetOwnerUid) {
-                        onComplete(false, text(R.string.crm_guest_changed))
-                    } else if (sourceLeads.isEmpty()) {
-                        onComplete(true, text(R.string.crm_guest_empty))
-                    } else {
-                        onComplete(true, text(R.string.crm_guest_move_done, sourceLeads.size, movedLeads.size, sourceLeads.size - movedLeads.size))
-                    }
-                }
+                withContext(Dispatchers.Main) { onComplete(result.complete, message) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                com.example.util.SafeDiagnostics.e("GuestDataTransfer", "Failed to move guest data", e)
-                withContext(Dispatchers.Main) {
-                    onComplete(false, text(R.string.crm_guest_move_failed))
+                com.example.util.SafeDiagnostics.e("GuestMigration", "Guest transfer failed", e)
+                val message = when (e) {
+                    is GuestMigrationOwnerChangedException -> text(R.string.crm_guest_changed)
+                    is GuestMigrationInvalidException -> text(R.string.crm_guest_invalid)
+                    else -> text(R.string.crm_guest_move_failed)
                 }
+                withContext(Dispatchers.Main) { onComplete(false, message) }
+            } finally {
+                guestMoveInFlight.set(false)
             }
         }
     }
 
-    fun restorePreservedGuestDataIfNeeded(
-        newGuestOwnerUid: String,
-        transitionGuestOwnerUid: String? = null,
-        onComplete: ((Boolean, String) -> Unit)? = null
-    ) {
-        val activeGuest = FirebaseAuth.getInstance().currentUser
-        if (newGuestOwnerUid.isBlank() || activeGuest == null || !activeGuest.isAnonymous || activeGuest.uid != newGuestOwnerUid) {
-            onComplete?.invoke(false, text(R.string.crm_guest_invalid))
-            return
+    fun restorePreservedGuestDataIfNeeded(newGuestOwnerUid: String, transitionGuestOwnerUid: String? = null, onComplete: ((Boolean, String) -> Unit)? = null) {
+        if (newGuestOwnerUid.isBlank() || !migrationOwnerMatches(newGuestOwnerUid, true)) {
+            onComplete?.invoke(false, text(R.string.crm_guest_invalid)); return
         }
-
-        val preserved = sharedPrefs.getString(preservedGuestOwnerKey, null)
-        val pending = getApplication<Application>().getSharedPreferences("lifefresh_guest_transition_prefs", Context.MODE_PRIVATE)
-            .getString("pending_guest_owner_uid", null)
-        val sourceOwnerUid = transitionGuestOwnerUid?.takeIf { it.isNotBlank() } ?: preserved ?: pending
-        if (sourceOwnerUid != null && transitionGuestOwnerUid != null && sourceOwnerUid != preserved && sourceOwnerUid != pending) {
-            onComplete?.invoke(false, text(R.string.crm_guest_invalid))
-            return
+        val pending = guestMigrationState.pendingGuest()
+        val preserved = guestMigrationState.preservedGuest()
+        val source = transitionGuestOwnerUid?.takeIf { it.isNotBlank() } ?: pending ?: preserved
+        if (transitionGuestOwnerUid != null && transitionGuestOwnerUid != pending && transitionGuestOwnerUid != preserved) {
+            onComplete?.invoke(false, text(R.string.crm_guest_invalid)); return
         }
-
-        if (sourceOwnerUid.isNullOrBlank() || sourceOwnerUid == newGuestOwnerUid) {
-            onComplete?.invoke(true, text(R.string.crm_guest_ready))
-            return
+        if (source.isNullOrBlank() || source == newGuestOwnerUid) {
+            if (source == newGuestOwnerUid) guestMigrationState.clearPreserved(source)
+            onComplete?.invoke(true, text(R.string.crm_guest_ready)); return
         }
-
+        if (!guestMigrationState.allowsGuestSource(source)) { onComplete?.invoke(false, text(R.string.crm_guest_invalid)); return }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val (restoredLeads, sourceLeads) = database.withTransaction {
-                    val active = FirebaseAuth.getInstance().currentUser
-                    require(active != null && active.isAnonymous && active.uid == newGuestOwnerUid) { "Guest account changed" }
-                    val sourceLeads = database.leadDao.getAllLeadsList(sourceOwnerUid).sortedBy { it.id }
-                    val targetLeads = database.leadDao.getAllLeadsList(newGuestOwnerUid)
-                    val targetById = targetLeads.associateBy { it.id }.toMutableMap()
-                    val targetMobiles = targetLeads.filterNot { it.isDraft }.sortedByDescending { it.id }.associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
-                    val restored = mutableListOf<LeadEntity>()
-                    val idMap = mutableMapOf<String, String>()
-                    for (lead in sourceLeads) {
-                        val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
-                        val byId = targetById[lead.id]
-                        val duplicate = if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] else null
-                        if (duplicate != null && (byId == null || byId.id == duplicate.id)) {
-                            idMap[lead.id] = duplicate.id
-                            continue
-                        }
-                        val id = if (byId != null) UUID.randomUUID().toString() else lead.id
-                        val targetLead = lead.copy(ownerUid = newGuestOwnerUid, id = id)
-                        targetById[id] = targetLead
-                        if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] = targetLead
-                        idMap[lead.id] = id
-                        restored.add(targetLead)
-                    }
-                    if (restored.isNotEmpty()) database.leadDao.insertLeads(restored)
-                    val oldLogs = database.callLogDao.getAllForOwnerUnordered(sourceOwnerUid)
-                    if (oldLogs.isNotEmpty()) {
-                        val existingLogs = database.callLogDao.getAllForOwnerUnordered(newGuestOwnerUid)
-                        val logs = com.example.data.backup.CallLogReconciliation.forTarget(oldLogs, existingLogs, newGuestOwnerUid, idMap)
-                        if (logs.isNotEmpty()) database.callLogDao.insertAll(logs)
-                        sourceLeads.forEach { database.callLogDao.deleteForLead(sourceOwnerUid, it.id) }
-                    }
-                    if (sourceLeads.isNotEmpty()) database.leadDao.clearLeadsForUser(sourceOwnerUid)
-                    val after = FirebaseAuth.getInstance().currentUser
-                    require(after != null && after.isAnonymous && after.uid == newGuestOwnerUid) { "Guest account changed" }
-                    restored to sourceLeads
+                val result = guestMigrationService.transfer(GuestMigrationMode.GUEST_TO_GUEST, source, newGuestOwnerUid)
+                finishGuestMigration(result, GuestMigrationMode.GUEST_TO_GUEST)
+                val ownerChanged = result.ownerChanged || !migrationOwnerMatches(newGuestOwnerUid, true)
+                val message = when {
+                    ownerChanged && result.hasWork && result.complete -> text(R.string.crm_guest_changed_after_commit)
+                    !result.complete -> text(R.string.crm_guest_restore_partial, result.processed, result.added, result.merged, result.blockedLeads, result.retainedHistory)
+                    !result.hasWork -> text(R.string.crm_guest_ready)
+                    result.processed == 0 && result.history > 0 -> text(R.string.crm_guest_history_done, result.history)
+                    else -> text(R.string.crm_guest_restore_done, result.processed, result.added, result.merged)
                 }
-                sourceLeads.forEach { runCatching { ReminderScheduler.cancelReminder(getApplication(), sourceOwnerUid, it.id) } }
-                if (FirebaseAuth.getInstance().currentUser?.uid == newGuestOwnerUid) {
-                    if (restoredLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), restoredLeads) }
-                    if (sharedPrefs.getString(preservedGuestOwnerKey, null) == sourceOwnerUid) sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
-                }
-
-                withContext(Dispatchers.Main) {
-                    if (FirebaseAuth.getInstance().currentUser?.uid != newGuestOwnerUid) onComplete?.invoke(false, text(R.string.crm_guest_changed))
-                    else if (sourceLeads.isEmpty()) onComplete?.invoke(true, text(R.string.crm_guest_ready))
-                    else onComplete?.invoke(true, text(R.string.crm_guest_restore_done, sourceLeads.size, restoredLeads.size, sourceLeads.size - restoredLeads.size))
-                }
+                withContext(Dispatchers.Main) { onComplete?.invoke(result.complete, message) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                com.example.util.SafeDiagnostics.e("GuestDataTransfer", "Failed to restore preserved guest data", e)
-                withContext(Dispatchers.Main) {
-                    onComplete?.invoke(false, text(R.string.crm_guest_restore_failed))
+                com.example.util.SafeDiagnostics.e("GuestMigration", "Guest restore failed", e)
+                val message = when (e) {
+                    is GuestMigrationOwnerChangedException -> text(R.string.crm_guest_changed)
+                    is GuestMigrationInvalidException -> text(R.string.crm_guest_invalid)
+                    else -> text(R.string.crm_guest_restore_failed)
                 }
+                withContext(Dispatchers.Main) { onComplete?.invoke(false, message) }
             }
+        }
+    }
+
+    private suspend fun finishGuestMigration(result: GuestMigrationResult, mode: GuestMigrationMode) {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            if (result.sourceOwnerUid.isNotBlank()) result.removedSourceIds.forEach { id ->
+                runCatching { ReminderScheduler.cancelReminder(getApplication(), result.sourceOwnerUid, id) }
+            }
+            if (migrationOwnerMatches(result.targetOwnerUid, mode == GuestMigrationMode.GUEST_TO_GUEST)) {
+                if (result.changedLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), result.changedLeads) }
+                if (mode != GuestMigrationMode.GUEST_TO_GUEST) recoverMigrationSync(result.targetOwnerUid)
+            }
+        }
+    }
+
+    fun recoverGuestMigrationSync(ownerUid: String) {
+        viewModelScope.launch(Dispatchers.IO) { recoverMigrationSync(ownerUid) }
+    }
+
+    private fun recoverMigrationSync(ownerUid: String) {
+        if (!migrationOwnerMatches(ownerUid, false) || !guestMigrationState.needsSync(ownerUid) ||
+            !com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) return
+        try {
+            com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), ownerUid)
+            guestMigrationState.syncScheduled(ownerUid)
+        } catch (e: Exception) {
+            com.example.util.SafeDiagnostics.e("GuestMigration", "Migration sync recovery failed", e)
         }
     }
 
@@ -1231,6 +1173,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             }
         }
         ReminderScheduler.startChecking(getApplication())
+        migrationOwner()?.takeIf { !it.isAnonymous }?.let { recoverGuestMigrationSync(it.uid) }
         checkAndShowChangelog()
         viewModelScope.launch {
             ReminderScheduler.activeRingingLead.collect { lead ->

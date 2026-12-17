@@ -83,6 +83,11 @@ interface SyncDao {
         AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED')""")
     suspend fun quarantinePendingForDraft(ownerUid: String, leadId: String, nowUtc: Long)
 
+    @Query("""UPDATE sync_outbox SET state = 'QUARANTINED', lastErrorClass = 'MIGRATED_LOCAL_DATA', lastErrorMessage = 'Local data transferred to another workspace', updatedAtUtc = :nowUtc
+        WHERE ownerUid = :ownerUid AND entityType = 'LEAD' AND entityId = :leadId
+        AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED')""")
+    suspend fun quarantinePendingForMigration(ownerUid: String, leadId: String, nowUtc: Long)
+
     @Query("""UPDATE sync_outbox SET state = 'QUARANTINED', lastErrorClass = 'LOCAL_DRAFT', lastErrorMessage = 'Local-only draft; remote lifecycle unchanged', updatedAtUtc = :nowUtc
         WHERE ownerUid = :ownerUid AND entityType = 'LEAD' AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED')
         AND EXISTS (SELECT 1 FROM leads WHERE leads.ownerUid = sync_outbox.ownerUid AND leads.id = sync_outbox.entityId AND leads.isDraft = 1)""")
