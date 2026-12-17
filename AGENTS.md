@@ -2,6 +2,22 @@
 
 - Always communicate with the user in Hinglish (conversational Hindi written in Latin script / English mix), regardless of whether the user writes in English, Hindi, or Hinglish.
 
+# Agent command restriction (mandatory)
+
+- AI agent neeche diye gaye commands kabhi execute nahi karega, chahe task ya
+  verification ke liye kaha gaya ho. Inhe user apne local Android/Gradle
+  environment mein khud chalayega:
+  - `gradle :app:assembleDebug`
+  - `gradle :app:testDebugUnitTest`
+  - `gradle :app:lintDebug`
+
+# Verification scope (mandatory)
+
+- Sirf badli hui files aur unse seedha judi files check karo, taaki changes se
+  naya error na aaye. Poore project ki checking default mein mat karo.
+- Agar user koi error bheje, tab us error se judi files/flow check karo; zaroorat
+  ho to usse seedha judi aur files bhi check kar sakte ho.
+
 # PR workflow (mandatory)
 
 - **Standing approval — error/bug fixes only:** Jab bhi koi actual error/bug fix
