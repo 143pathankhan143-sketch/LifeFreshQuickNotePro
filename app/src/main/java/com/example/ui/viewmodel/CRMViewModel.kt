@@ -122,10 +122,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                     val logs = com.example.data.backup.CallLogReconciliation.forTarget(oldLogs, existingLogs, uid, idMap)
                     if (logs.isNotEmpty()) database.callLogDao.insertAll(logs)
                     if (unowned.isNotEmpty()) database.syncDao.quarantinePendingForLocalDrafts("", System.currentTimeMillis())
-                    unowned.forEach { lead ->
-                        database.callLogDao.deleteForLead("", lead.id)
-                        database.leadDao.deleteLeadById(lead.id, "")
-                    }
+                    unowned.forEach { lead -> database.leadDao.deleteLeadById(lead.id, "") }
                     val after = FirebaseAuth.getInstance().currentUser
                     require(after != null && !after.isAnonymous && after.uid == uid) { "Account changed" }
                     leads to unowned.size
@@ -2141,14 +2138,6 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
 
         return try {
             repository.deleteLeadById(lead.id, lead.ownerUid.ifBlank { uid })
-            val logUid = lead.ownerUid.ifBlank { uid }
-            if (logUid.isNotBlank()) {
-                try {
-                    AppDatabase.getDatabase(getApplication()).callLogDao.deleteForLead(logUid, lead.id)
-                } catch (e: Exception) {
-                    com.example.util.SafeDiagnostics.e("CRMViewModel", "AI delete: call log cleanup failed", e)
-                }
-            }
             com.example.audio.ReminderScheduler.cancelReminder(
                 getApplication(), lead.ownerUid, lead.id
             )
@@ -2241,13 +2230,15 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
 
     fun deleteLead(lead: LeadEntity) {
         val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: lead.ownerUid
-        if (uid.isBlank()) return
+        if (uid.isBlank() || (lead.ownerUid.isNotBlank() && lead.ownerUid != uid)) return
         viewModelScope.launch {
-            repository.deleteLeadById(lead.id, uid)
             try {
-                AppDatabase.getDatabase(getApplication()).callLogDao.deleteForLead(uid, lead.id)
+                repository.deleteLeadById(lead.id, uid)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                com.example.util.SafeDiagnostics.e("CRMViewModel", "deleteLead: call log cleanup failed", e)
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Lead deletion failed; history preserved", e)
+                return@launch
             }
             ReminderScheduler.cancelReminder(getApplication(), uid, lead.id)
             if (ringingLead.value?.id == lead.id) {

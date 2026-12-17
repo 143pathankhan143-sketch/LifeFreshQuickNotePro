@@ -1,5 +1,6 @@
 package com.example.data.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -21,6 +22,7 @@ import androidx.room.Index
     ]
 )
 data class AIChatMessageEntity(
+    @ColumnInfo(defaultValue = "''")
     val ownerUid: String = "",
     val id: String,
     val sessionId: String,
@@ -32,5 +34,6 @@ data class AIChatMessageEntity(
     val isConfirmation: Boolean = false,
     val actionCardType: String? = null,
     // How long the AI took to produce this reply (0 = not an AI reply / unknown).
+    @ColumnInfo(defaultValue = "0")
     val responseDurationMs: Long = 0
 )

@@ -373,12 +373,23 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
             FROM `ai_chat_sessions`
         """.trimIndent())
 
+        // Stage children before dropping their old parent. With foreign_keys=ON, dropping
+        // ai_chat_sessions while ai_chat_messages still references it cascades every message.
+        // The temporary table has no FK and lives on this migration's SQLite connection.
+        db.execSQL("""
+            CREATE TEMP TABLE `migration_11_12_chat_messages` AS
+            SELECT `id`, `sessionId`, `text`, `sender`, `timestamp`, `isError`,
+                `isOfflineWarning`, `isConfirmation`, `actionCardType`
+            FROM `ai_chat_messages`
+        """.trimIndent())
+
+        db.execSQL("DROP TABLE `ai_chat_messages`")
         db.execSQL("DROP TABLE `ai_chat_sessions`")
         db.execSQL("ALTER TABLE `ai_chat_sessions_new` RENAME TO `ai_chat_sessions`")
 
         // 2. Rebuild ai_chat_messages with ownerUid column, composite PK (ownerUid, id), composite FK and indices
         db.execSQL("""
-            CREATE TABLE IF NOT EXISTS `ai_chat_messages_new` (
+            CREATE TABLE IF NOT EXISTS `ai_chat_messages` (
                 `ownerUid` TEXT NOT NULL DEFAULT '',
                 `id` TEXT NOT NULL,
                 `sessionId` TEXT NOT NULL,
@@ -395,18 +406,16 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
         """.trimIndent())
 
         db.execSQL("""
-            INSERT INTO `ai_chat_messages_new` (
+            INSERT INTO `ai_chat_messages` (
                 `ownerUid`, `id`, `sessionId`, `text`, `sender`, `timestamp`,
                 `isError`, `isOfflineWarning`, `isConfirmation`, `actionCardType`
             )
             SELECT 
                 '', `id`, `sessionId`, `text`, `sender`, `timestamp`,
                 `isError`, `isOfflineWarning`, `isConfirmation`, `actionCardType`
-            FROM `ai_chat_messages`
+            FROM `temp`.`migration_11_12_chat_messages`
         """.trimIndent())
-
-        db.execSQL("DROP TABLE `ai_chat_messages`")
-        db.execSQL("ALTER TABLE `ai_chat_messages_new` RENAME TO `ai_chat_messages`")
+        db.execSQL("DROP TABLE `temp`.`migration_11_12_chat_messages`")
 
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_chat_messages_ownerUid_sessionId` ON `ai_chat_messages` (`ownerUid`, `sessionId`)")
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_chat_messages_sessionId` ON `ai_chat_messages` (`sessionId`)")
@@ -469,6 +478,30 @@ val MIGRATION_17_18 = object : Migration(17, 18) {
     }
 }
 
+val MIGRATION_18_19 = object : Migration(18, 19) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Index only: v18 history can include orphans, so never delete or reject it on upgrade.
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_call_logs_ownerUid_leadId` ON `call_logs` (`ownerUid`, `leadId`)")
+    }
+}
+
+internal val DATABASE_MIGRATIONS = arrayOf(
+    MIGRATION_5_6,
+    MIGRATION_6_7,
+    MIGRATION_7_8,
+    MIGRATION_8_9,
+    MIGRATION_9_10,
+    MIGRATION_10_11,
+    MIGRATION_11_12,
+    MIGRATION_12_13,
+    MIGRATION_13_14,
+    MIGRATION_14_15,
+    MIGRATION_15_16,
+    MIGRATION_16_17,
+    MIGRATION_17_18,
+    MIGRATION_18_19
+)
+
 @Database(
     entities = [
         LeadEntity::class, 
@@ -479,9 +512,9 @@ val MIGRATION_17_18 = object : Migration(17, 18) {
         SyncConflictEntity::class,
         SyncCheckpointEntity::class,
         CallLogEntity::class
-    ], 
-    version = 18, 
-    exportSchema = false
+    ],
+    version = 19,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract val leadDao: LeadDao
@@ -498,34 +531,19 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
+                INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(
-                        MIGRATION_5_6,
-                        MIGRATION_6_7,
-                        MIGRATION_7_8,
-                        MIGRATION_8_9,
-                        MIGRATION_9_10,
-                        MIGRATION_10_11,
-                        MIGRATION_11_12,
-                        MIGRATION_12_13,
-                        MIGRATION_13_14,
-                        MIGRATION_14_15,
-                        MIGRATION_15_16,
-                        MIGRATION_16_17,
-                        MIGRATION_17_18
-                    )
+                    .addMigrations(*DATABASE_MIGRATIONS)
                     // NOTE: Do NOT re-add fallbackToDestructiveMigration() here.
                     // It silently erases the entire database whenever an on-disk
                     // version has no migration path. If a version gap is ever
                     // encountered, add the missing Migration(s) instead.
                     // See docs2/DB_Migration_Policy.md.
                     .build()
-                INSTANCE = instance
-                instance
+                    .also { INSTANCE = it }
             }
         }
     }

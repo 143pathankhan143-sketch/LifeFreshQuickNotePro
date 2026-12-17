@@ -20,6 +20,12 @@ interface CallLogDao {
     @Query("SELECT * FROM call_logs WHERE ownerUid = :ownerUid")
     suspend fun getAllForOwnerUnordered(ownerUid: String): List<CallLogEntity>
 
+    // Audit only: never discard history merely because its parent is absent.
+    @Query("""SELECT * FROM call_logs WHERE ownerUid = :ownerUid AND NOT EXISTS
+        (SELECT 1 FROM leads WHERE leads.ownerUid = call_logs.ownerUid AND leads.id = call_logs.leadId)
+        ORDER BY callTime DESC""")
+    suspend fun getOrphansForOwner(ownerUid: String): List<CallLogEntity>
+
     @Query("DELETE FROM call_logs WHERE ownerUid = :ownerUid AND leadId = :leadId")
     suspend fun deleteForLead(ownerUid: String, leadId: String)
 

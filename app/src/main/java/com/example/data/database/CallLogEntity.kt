@@ -1,6 +1,7 @@
 package com.example.data.database
 
 import androidx.room.Entity
+import androidx.room.Index
 
 /**
  * One manual call-log entry for a lead (device-local history).
@@ -13,7 +14,8 @@ import androidx.room.Entity
  */
 @Entity(
     tableName = "call_logs",
-    primaryKeys = ["ownerUid", "id"]
+    primaryKeys = ["ownerUid", "id"],
+    indices = [Index(value = ["ownerUid", "leadId"])]
 )
 data class CallLogEntity(
     val ownerUid: String = "",

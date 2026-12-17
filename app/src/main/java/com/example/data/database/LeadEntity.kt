@@ -23,9 +23,13 @@ data class LeadEntity(
     val reminderStatus: String, // "Pending", "Completed", "Dismissed" etc.
     @ColumnInfo(defaultValue = "none")
     val reminderRepeat: String = "none", // "none", "daily", "weekly", "monthly"
+    // These SQL defaults mirror the historical table rebuild for Room schema validation.
+    @ColumnInfo(defaultValue = "''")
     val notes: String = "",
+    @ColumnInfo(defaultValue = "0")
     val archived: Boolean = false,
     val lastCall: String? = null, // ISO-8601 string or null
+    @ColumnInfo(defaultValue = "0")
     val timestamp: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "0")
     val notesUpdatedAt: Long = 0L,
@@ -33,5 +37,6 @@ data class LeadEntity(
     val reminderUpdatedAt: Long = 0L,
     @ColumnInfo(defaultValue = "0")
     val isDraft: Boolean = false, // true = incomplete lead kept in the Drafts section (device-local, never synced)
+    @ColumnInfo(defaultValue = "''")
     val ownerUid: String = ""
 )
