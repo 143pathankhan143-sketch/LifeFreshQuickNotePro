@@ -216,10 +216,9 @@ fun ProfileDetailRow(
     }
 }
 
-fun saveBackupToDownloads(context: Context, jsonText: String, displayName: String): Uri? =
+fun saveBackupToDownloads(context: Context, jsonText: String, displayName: String, ensureActive: () -> Unit = {}): Uri? =
     com.example.data.backup.SecureExportFiles.saveToDownloads(context, displayName, "application/json") { output ->
-        output.write(jsonText.toByteArray(Charsets.UTF_8))
-        output.flush()
+        com.example.data.backup.SecureExportFiles.writeJson(output, jsonText, ensureActive)
     }
 
 @Composable

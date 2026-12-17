@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -2777,20 +2778,37 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     })
 
     suspend fun exportBackupJson(expectedOwnerUid: String? = null): String {
-        val owner = FirebaseAuth.getInstance().currentUser?.uid ?: throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        val owner = FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
         if (expectedOwnerUid != null && expectedOwnerUid != owner) throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
-        return localBackupService.export(owner)
+        val data = localBackupService.export(owner)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (FirebaseAuth.getInstance().currentUser?.uid != owner) throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        return data
     }
 
     suspend fun importLeadsFromJson(jsonString: String, expectedOwnerUid: String? = null): com.example.data.backup.LocalBackupService.Result {
-        val owner = FirebaseAuth.getInstance().currentUser?.uid ?: return com.example.data.backup.LocalBackupService.Result(error = com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        val owner = FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return com.example.data.backup.LocalBackupService.Result(error = com.example.data.backup.BackupError.ACCOUNT_CHANGED)
         if (expectedOwnerUid != null && expectedOwnerUid != owner) return com.example.data.backup.LocalBackupService.Result(error = com.example.data.backup.BackupError.ACCOUNT_CHANGED)
         val result = localBackupService.import(owner, jsonString)
-        if (result.success && result.importedLeads.isNotEmpty() && FirebaseAuth.getInstance().currentUser?.uid == owner) {
-            runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), result.importedLeads) }
-            if (result.importedLeads.any { !it.isDraft } && com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) {
-                runCatching { com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), owner) }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (result.success && FirebaseAuth.getInstance().currentUser?.uid != owner) return result.copy(error = com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        if (result.success && result.importedLeads.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                if (FirebaseAuth.getInstance().currentUser?.uid != owner) return@withContext
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                try { ReminderScheduler.rescheduleAllReminders(getApplication(), result.importedLeads) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { /* Import committed; reminder recovery remains available. */ }
+                if (result.importedLeads.any { !it.isDraft } && FirebaseAuth.getInstance().currentUser?.uid == owner) {
+                    try {
+                        if (com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) {
+                            com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), owner)
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { /* The outbox remains available for a later sync. */ }
+                }
             }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (FirebaseAuth.getInstance().currentUser?.uid != owner) return result.copy(error = com.example.data.backup.BackupError.ACCOUNT_CHANGED)
         }
         return result
     }

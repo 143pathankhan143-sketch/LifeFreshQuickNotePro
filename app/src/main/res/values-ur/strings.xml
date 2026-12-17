@@ -425,7 +425,7 @@
     <string name="settings_confirm_backup_msg">اس اکاؤنٹ کے غیر ڈرافٹ CRM ریکارڈ کلاؤڈ میں سنک کریں۔ موجودہ کلاؤڈ ریکارڈ سنک قواعد کے مطابق اپ ڈیٹ ہو سکتے ہیں؛ یہ پورا ڈیٹابیس بدلنے کا عمل نہیں ہے۔ مقامی ڈرافٹ کبھی اپ لوڈ نہیں ہوتے۔</string>
     <string name="settings_confirm_backup_btn">بیک اپ کی تصدیق کریں</string>
     <string name="settings_confirm_import">مقامی امپورٹ کی تصدیق کریں</string>
-    <string name="settings_confirm_import_msg">درآمد منتخب JSON بیک اپ سے کسٹمر معلومات ملاتی ہے۔ ڈپلیکیٹ ریکارڈ اوور رائٹ نہیں ہوتے؛ ملتی جلتی کال ہسٹری شامل ہو سکتی ہے۔</string>
+    <string name="settings_confirm_import_msg">درآمد منتخب JSON بیک اپ سے کسٹمر معلومات ملاتی ہے۔ ڈپلیکیٹ ریکارڈ اوور رائٹ نہیں ہوتے؛ ملتی جلتی کال ہسٹری شامل ہو سکتی ہے۔ پہلے حذف کیے گئے معلوم ID کو تصادم کے طور پر چھوڑ دیا جاتا ہے۔</string>
     <string name="settings_browse_backup">بیک اپ براؤز کریں</string>
     <string name="settings_delete_cloud_title">کلاؤڈ بیک اپ حذف کریں؟</string>
     <string name="settings_delete_cloud_msg">اس اکاؤنٹ کے کلاؤڈ CRM بیک اپ ریکارڈ حذف ہوں گے۔ مالک کے جائزے کے لیے پرانے کلاؤڈ ڈرافٹ محفوظ رہتے ہیں۔ مقامی ریکارڈ حذف نہیں ہوتے؛ بعد کا سنک انہیں دوبارہ اپ لوڈ کر سکتا ہے۔</string>
@@ -438,6 +438,8 @@
     <string name="settings_confirm_export">مقامی ایکسپورٹ کی تصدیق کریں</string>
     <string name="settings_confirm_export_msg">اپنے CRM ڈیٹا کا JSON بیک اپ بنائیں۔ فائل Downloads میں، یا پرانے Android پر ایپ کی نجی Downloads میں محفوظ ہوتی ہے۔ اس میں حساس ڈیٹا ہے؛ احتیاط سے محفوظ یا شیئر کریں۔</string>
     <string name="settings_confirm_export_btn">ایکسپورٹ کی تصدیق کریں</string>
+    <string name="settings_confirm_share">بیک اپ شیئر کرنے کی تصدیق کریں</string>
+    <string name="settings_confirm_share_msg">اس JSON بیک اپ میں مقامی ڈرافٹس اور کال ہسٹری سمیت حساس CRM ڈیٹا ہے۔ یہ آپ کے منتخب ایپ کے ساتھ شیئر ہوگا؛ صرف قابل اعتماد افراد یا ایپس کے ساتھ شیئر کریں۔</string>
     <string name="settings_delete_local_title">مقامی ڈیٹا حذف کریں؟</string>
     <string name="settings_delete_local_msg">یہ مستقل ہے۔ صرف فعال ورک اسپیس کے CRM ریکارڈ، کال ہسٹری، یاد دہانیاں اور AI چیٹس حذف ہوں گے۔ دیگر اکاؤنٹس اور کسٹم سیٹنگز حذف نہیں ہوں گی۔ پہلے اہم ڈیٹا ایکسپورٹ کریں۔</string>
     <string name="settings_export_json">JSON بیک اپ ایکسپورٹ کریں</string>
@@ -994,28 +996,35 @@
     <string name="settings_legacy_claim_failed">پرانے مقامی ریکارڈ منتقل نہیں ہو سکے۔ کوئی جزوی تبدیلی محفوظ نہیں ہوئی؛ دوبارہ کوشش کریں۔</string>
     <string name="backup_error_json">یہ درست LifeFresh بیک اپ نہیں ہے۔ درست JSON فائل منتخب کریں۔</string>
     <string name="backup_error_version">یہ بیک اپ ورژن اس ایپ میں معاون نہیں ہے۔ موزوں بیک اپ منتخب کریں یا ایپ اپ ڈیٹ کریں۔</string>
-    <string name="backup_error_size">بیک اپ بہت بڑا ہے (زیادہ سے زیادہ 10 MB)۔ چھوٹی فائل منتخب کریں۔</string>
-    <string name="backup_error_records">بیک اپ میں بہت زیادہ ریکارڈ ہیں۔ چھوٹی فائل منتخب کریں۔</string>
+    <string name="backup_error_size">بیک اپ 10 MB سے بڑا ہے۔ چھوٹی فائل منتخب کریں یا ایکسپورٹ کے لیے ڈیٹا کم کریں۔</string>
+    <string name="backup_error_records">بیک اپ ریکارڈ کی حد سے زیادہ ہے (10,000 لیڈز؛ ہر لیڈ کے لیے 1,000 کال لاگز؛ کل 100,000)۔ چھوٹی فائل منتخب کریں یا ایکسپورٹ کے لیے ڈیٹا کم کریں۔</string>
     <string name="backup_error_empty">بیک اپ میں کوئی ریکارڈ نہیں ہے۔</string>
     <string name="backup_error_invalid">کوئی درست ریکارڈ نہیں ملا۔ بیک اپ جانچ کر دوبارہ کوشش کریں۔</string>
-    <string name="backup_error_account">فعال اکاؤنٹ بدل گیا یا دستیاب نہیں ہے۔ درست اکاؤنٹ سے سائن ان کر کے دوبارہ کوشش کریں۔</string>
+    <string name="backup_error_export_invalid">کچھ مقامی ریکارڈز موزوں بیک اپ میں ایکسپورٹ نہیں ہو سکتے۔ ان کے فیلڈز چیک کر کے دوبارہ کوشش کریں۔</string>
+    <string name="backup_error_account">فعال اکاؤنٹ یا ورک اسپیس بدل گیا ہے یا دستیاب نہیں ہے۔ درست اکاؤنٹ پر واپس جا کر دوبارہ کوشش کریں۔</string>
     <string name="backup_error_database">بیک اپ محفوظ نہیں ہو سکا۔ کوئی جزوی امپورٹ محفوظ نہیں ہوا؛ دوبارہ کوشش کریں۔</string>
     <string name="backup_error_cancelled">بیک اپ عمل منسوخ ہوا۔ کامیابی نہیں دکھائی گئی۔</string>
     <string name="backup_error_unknown">بیک اپ عمل مکمل نہیں ہو سکا۔ دوبارہ کوشش کریں۔</string>
-    <string name="backup_import_summary">شامل: %1$d ریکارڈ
-چھوڑے گئے (ڈپلیکیٹ): %2$d
-تنازعات: %3$d
+    <string name="backup_operation_busy">کوئی اور بیک اپ عمل پہلے سے چل رہا ہے۔ براہ کرم انتظار کریں اور دوبارہ کوشش کریں۔</string>
+    <string name="backup_import_summary">شامل کیے گئے: %1$d ریکارڈز
+چھوڑے گئے (ڈپلیکیٹ/تصادم): %7$d
+ڈپلیکیٹ: %2$d
+تصادم: %3$d
 غلط: %4$d
 ناکام: %5$d
-شامل کال ہسٹری: %6$d</string>
+شامل کی گئی کال ہسٹری: %6$d</string>
     <string name="backup_import_time">%1$s\nوقت: %2$s</string>
     <string name="backup_import_failed">مقامی امپورٹ ناکام</string>
     <string name="backup_import_warning">مقامی بیک اپ انتباہات کے ساتھ بحال ہوا</string>
+    <string name="backup_import_account_changed_after_commit">درآمد مکمل ہونے کے بعد اکاؤنٹ بدل گیا۔ پہلے شامل کیا گیا ڈیٹا اصل اکاؤنٹ میں ہی رہے گا؛ کوئی مزید تبدیلی نہیں کی گئی۔</string>
     <string name="backup_import_success">مقامی بیک اپ بحال ہوا</string>
+    <string name="backup_local_success">مقامی بیک اپ عمل اس ڈیوائس پر مکمل ہوا۔ نیچے دی گئی تفصیلات دیکھیں۔</string>
     <string name="backup_import_error">امپورٹ کی خرابی</string>
     <string name="backup_read_failed">منتخب بیک اپ پڑھا نہیں جا سکا۔ فائل رسائی جانچ کر دوبارہ کوشش کریں۔</string>
+    <string name="backup_picker_failed">فائل چووزر نہیں کھل سکا۔ براہ کرم دوبارہ کوشش کریں۔</string>
     <string name="backup_share_error">شیئر کرنے کی خرابی</string>
     <string name="backup_share_failed">یہ بیک اپ شیئر کرنے کے لیے تیار نہیں ہو سکا۔ دوبارہ کوشش کریں۔</string>
+    <string name="backup_share_launch_failed">شیئر چووزر نہیں کھل سکا۔ کوئی بیک اپ شیئر نہیں ہوا؛ براہ کرم دوبارہ کوشش کریں۔</string>
     <string name="backup_export_success">ڈیٹابیس بیک اپ ایکسپورٹ ہوا</string>
     <string name="backup_export_saved">%1$s میں محفوظ: %2$s\nوقت: %3$s</string>
     <string name="backup_export_failed">ایکسپورٹ ناکام</string>
@@ -1027,8 +1036,10 @@
     <string name="backup_location_downloads">ڈاؤن لوڈز</string>
     <string name="backup_location_private">ایپ ڈاؤن لوڈز (نجی)</string>
     <string name="backup_progress_preparing">بیک اپ تیار ہو رہا ہے…</string>
+    <string name="backup_local_progress">مقامی بیک اپ پر عمل ہو رہا ہے۔ مکمل ہونے تک ایپ کھلی رکھیں۔</string>
     <string name="backup_progress_restoring">ریکارڈ بحال ہو رہے ہیں…</string>
     <string name="backup_progress_saving">بیک اپ محفوظ ہو رہا ہے…</string>
+    <string name="backup_progress_sharing">شیئر کرنے کے لیے بیک اپ تیار ہو رہا ہے…</string>
     <string name="backup_progress_finalizing">بیک اپ مکمل کیا جا رہا ہے…</string>
     <string name="settings_local_pending">کلاؤڈ تبدیلیاں زیر التواء ہونے پر مقامی ڈیٹا حذف نہیں کیا جا سکتا۔ پہلے سنک کریں یا مسائل حل کریں۔</string>
     <string name="settings_local_reset_failed">مقامی صفائی ناکام ہوئی۔ کامیابی نہیں دکھائی گئی؛ دوبارہ کوشش کریں۔</string>
