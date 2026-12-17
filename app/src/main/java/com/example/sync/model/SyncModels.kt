@@ -79,6 +79,7 @@ data class RemoteLeadRecord(
     val timestamp: Long = 0L,
     val notesUpdatedAt: Long = 0L,
     val reminderUpdatedAt: Long = 0L,
+    val isDraft: Boolean = false, // Legacy cloud marker; never restored or uploaded as a draft.
     val updatedAt: Long = 0L,
     val deleted: Boolean = false,
     val deletedAt: Long? = null,
@@ -101,7 +102,9 @@ enum class PushItemStatus {
     CONFLICT,
     RETRYABLE_FAILURE,
     PERMANENT_FAILURE,
-    MALFORMED_LOCAL_MUTATION
+    AUTH_REQUIRED,
+    MALFORMED_LOCAL_MUTATION,
+    BLOCKED_REMOTE_DRAFT
 }
 
 data class PushItemResult(

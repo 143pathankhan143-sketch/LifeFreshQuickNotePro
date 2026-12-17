@@ -2,7 +2,7 @@ package com.example.ai.chat.voice
 
 import android.content.Context
 import android.util.Base64
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.config.AIConfig
 import com.example.config.ReleaseFeatureFlags
 import com.example.data.AppLanguage
@@ -77,6 +77,8 @@ object GeminiTtsClient {
 
     private val client by lazy {
         OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
@@ -128,8 +130,9 @@ object GeminiTtsClient {
             val request = Request.Builder()
                 .url(
                     "https://generativelanguage.googleapis.com/v1beta/models/" +
-                        "$model:generateContent?key=$key"
+                        "$model:generateContent"
                 )
+                .header("x-goog-api-key", key)
                 .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             val call = client.newCall(request)
@@ -144,7 +147,7 @@ object GeminiTtsClient {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "$model ($voice) failed: ${e.message}")
+            Log.w(TAG, "$model ($voice) failed: request failed")
             null
         }
     }

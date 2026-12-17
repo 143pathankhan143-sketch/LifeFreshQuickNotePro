@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Share files stored inside context.cacheDir (PDF reports & backups) -->
-    <cache-path name="cached_files" path="." />
+    <!-- Isolate reports and JSON backups; never expose the entire cache. -->
+    <cache-path name="reports" path="reports/" />
+    <cache-path name="backups" path="backups/" />
+    <!-- Pre-29 fallback: app-private Downloads, not public external storage. -->
+    <files-path name="private_downloads" path="downloads/" />
 </paths>

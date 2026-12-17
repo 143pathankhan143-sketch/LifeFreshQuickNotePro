@@ -150,6 +150,27 @@ class AccountDeletionCoordinatorTest {
     }
 
     @Test
+    fun rawRemoteExceptionTextIsNotShownToUser() = runBlocking {
+        val gateway = FakeGateway(passwordAccount()).apply { remoteFailure = IllegalStateException("synthetic@example.test secret-token") }
+        val result = AccountDeletionCoordinator(gateway, FakeLocalStore("user-a")).delete(AccountDeletionCredential.Password("synthetic-password"))
+        val failure = assertFailureStage(result, AccountDeletionStage.REMOTE_DATA)
+        assertFalse(failure.message.contains("synthetic@example.test"))
+        assertFalse(failure.message.contains("secret-token"))
+    }
+
+    @Test
+    fun sessionFailureReportsAuthAlreadyDeletedAndUsesSafeMessage() = runBlocking {
+        val gateway = FakeGateway(passwordAccount())
+        val local = FakeLocalStore("user-a").apply { sessionFailure = IllegalStateException("synthetic-secret") }
+        val result = AccountDeletionCoordinator(gateway, local).delete(AccountDeletionCredential.Password("synthetic-password"))
+        val failure = assertFailureStage(result, AccountDeletionStage.SESSION)
+        assertTrue(gateway.authDeleted)
+        assertTrue(failure.cloudDataDeleted)
+        assertTrue(failure.localDataDeleted)
+        assertFalse(failure.message.contains("synthetic-secret"))
+    }
+
+    @Test
     fun googleAccountRequiresGoogleCredentialAndCanComplete() = runBlocking {
         val gateway = FakeGateway(
             DeletionAccount(
@@ -230,6 +251,7 @@ class AccountDeletionCoordinatorTest {
         var prepared = false
         var localDeleted = false
         var localFailure: Throwable? = null
+        var sessionFailure: Throwable? = null
         val events = mutableListOf<String>()
 
         override fun activeUid(): String = uid
@@ -250,6 +272,7 @@ class AccountDeletionCoordinatorTest {
         override fun clearSession(expectedUid: String) {
             events += "session:$expectedUid"
             sharedEvents?.add("session:$expectedUid")
+            sessionFailure?.let { throw it }
             if (uid == expectedUid) uid = ""
         }
     }

@@ -12,7 +12,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.data.ActiveAccountStore
@@ -88,7 +88,7 @@ class AlarmService : Service() {
             // Validate persisted active UID
             val persistedActiveUid = ActiveAccountStore.getActiveUid(this)
             if (ownerUid != persistedActiveUid) {
-                Log.w(TAG, "AlarmService rejected: ownerUid ($ownerUid) != persistedActiveUid ($persistedActiveUid)")
+                Log.w(TAG, "AlarmService rejected: owner differs from active account")
                 stopRingtoneAndCleanup()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -102,7 +102,7 @@ class AlarmService : Service() {
                 null
             }
             if (currentFirebaseUser != null && currentFirebaseUser.uid != ownerUid) {
-                Log.w(TAG, "AlarmService rejected: Firebase currentUser (${currentFirebaseUser.uid}) != ownerUid ($ownerUid)")
+                Log.w(TAG, "AlarmService rejected: Firebase owner differs from alarm owner")
                 stopRingtoneAndCleanup()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -115,7 +115,7 @@ class AlarmService : Service() {
                     val db = AppDatabase.getDatabase(serviceContext)
                     val lead = db.leadDao.getLeadById(leadId, ownerUid)
                     if (lead == null || lead.ownerUid != ownerUid) {
-                        Log.w(TAG, "AlarmService rejected: Lead $leadId not found or ownerUid mismatch in Room")
+                        Log.w(TAG, "AlarmService rejected: lead not found or owner mismatch")
                         stopRingtoneAndCleanup()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
@@ -142,7 +142,7 @@ class AlarmService : Service() {
     private fun startRingingWithVerifiedLead(lead: LeadEntity) {
         val sdfAudit = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
         Log.d("TIMING_AUDIT", "startRingingWithVerifiedLead: ${sdfAudit.format(java.util.Date())}")
-        Log.d(TAG, "Starting ringing process for verified lead ${lead.name} (owner ${lead.ownerUid})")
+        Log.d(TAG, "Starting ringing process for verified lead")
 
         playRingtone()
 
@@ -155,7 +155,7 @@ class AlarmService : Service() {
             autoStopJob?.cancel()
             autoStopJob = scope.launch {
                 delay(120_000)
-                Log.d(TAG, "Auto-stop timer elapsed for lead: ${lead.id}")
+                Log.d(TAG, "Auto-stop timer elapsed")
                 try {
                     val db = AppDatabase.getDatabase(serviceContext)
                     val currentLead = db.leadDao.getLeadById(lead.id, lead.ownerUid)
@@ -324,7 +324,7 @@ class AlarmService : Service() {
                     start()
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed playing asset ringtone $assetName via MediaPlayer, falling back to AlarmSynthesizer", e)
+                Log.e(TAG, "Failed playing asset ringtone; falling back to synthesizer", e)
                 try {
                     AlarmSynthesizer.playAlarmSound(alarmSound, alarmVolume, loop = true)
                 } catch (ex: Exception) {

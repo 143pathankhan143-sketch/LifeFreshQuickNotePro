@@ -19,23 +19,22 @@ class LeadRepository(
     suspend fun claimUnownedLeads(ownerUid: String): Int = leadDao.claimUnownedLeads(ownerUid)
 
     suspend fun insertLead(lead: LeadEntity, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER) {
-        if (lead.isDraft) {
-            // Drafts are incomplete and device-local: never queue them for cloud sync.
-            leadDao.insertLead(lead)
-            return
-        }
+        require(lead.ownerUid.isNotBlank()) { "Cannot insert lead with blank ownerUid" }
         if (mutationCoordinator != null) {
             mutationCoordinator.upsertLead(lead, origin)
-        } else {
+        } else if ((origin != LeadWriteOrigin.REMOTE_SYNC && origin != LeadWriteOrigin.REMOTE_RESTORE) || !lead.isDraft) {
+            // Direct DAO construction is reserved for isolated tests/local-only callers.
             leadDao.insertLead(lead)
         }
     }
 
-    suspend fun insertLeads(leads: List<LeadEntity>, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER) {
+    suspend fun insertLeads(leads: List<LeadEntity>, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER, scheduleSync: Boolean = true) {
+        require(leads.all { it.ownerUid.isNotBlank() }) { "Cannot insert leads with blank ownerUid" }
         if (mutationCoordinator != null) {
-            mutationCoordinator.upsertLeads(leads, origin)
+            mutationCoordinator.upsertLeads(leads, origin, scheduleSync)
         } else {
-            leadDao.insertLeads(leads)
+            val allowed = if (origin == LeadWriteOrigin.REMOTE_SYNC || origin == LeadWriteOrigin.REMOTE_RESTORE) leads.filterNot { it.isDraft } else leads
+            if (allowed.isNotEmpty()) leadDao.insertLeads(allowed)
         }
     }
 

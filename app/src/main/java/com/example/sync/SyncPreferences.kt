@@ -6,7 +6,8 @@ import java.util.UUID
 
 class SyncPreferences(context: Context) {
 
-    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences = appContext.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
@@ -19,20 +20,22 @@ class SyncPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_AUTOMATIC_SYNC_ENABLED, enabled).apply()
     }
 
-    fun getLastSuccessfulSyncAt(): Long {
-        return prefs.getLong(KEY_LAST_SUCCESSFUL_SYNC_AT, 0L)
+    private fun statusKey(base: String, ownerUid: String?): String {
+        if (ownerUid != null && ownerUid.isBlank()) return "${base}:unavailable"
+        val owner = ownerUid ?: com.example.data.ActiveAccountStore.getActiveUid(appContext)
+        return if (owner.isBlank()) base else "${base}_$owner"
     }
 
-    fun setLastSuccessfulSyncAt(timestamp: Long) {
-        prefs.edit().putLong(KEY_LAST_SUCCESSFUL_SYNC_AT, timestamp).apply()
+    fun getLastSuccessfulSyncAt(ownerUid: String? = null): Long = prefs.getLong(statusKey(KEY_LAST_SUCCESSFUL_SYNC_AT, ownerUid), 0L)
+
+    fun setLastSuccessfulSyncAt(timestamp: Long, ownerUid: String? = null) {
+        prefs.edit().putLong(statusKey(KEY_LAST_SUCCESSFUL_SYNC_AT, ownerUid), timestamp).apply()
     }
 
-    fun getLastSyncAttemptAt(): Long {
-        return prefs.getLong(KEY_LAST_SYNC_ATTEMPT_AT, 0L)
-    }
+    fun getLastSyncAttemptAt(ownerUid: String? = null): Long = prefs.getLong(statusKey(KEY_LAST_SYNC_ATTEMPT_AT, ownerUid), 0L)
 
-    fun setLastSyncAttemptAt(timestamp: Long) {
-        prefs.edit().putLong(KEY_LAST_SYNC_ATTEMPT_AT, timestamp).apply()
+    fun setLastSyncAttemptAt(timestamp: Long, ownerUid: String? = null) {
+        prefs.edit().putLong(statusKey(KEY_LAST_SYNC_ATTEMPT_AT, ownerUid), timestamp).apply()
     }
 
     @Synchronized
@@ -55,32 +58,32 @@ class SyncPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_PREFIX_INITIAL_RESTORE + uid, completed).apply()
     }
 
-    fun getLastSyncError(): String? {
-        return prefs.getString(KEY_LAST_SYNC_ERROR, null)
+    fun getLastSyncError(ownerUid: String? = null): String? = prefs.getString(statusKey(KEY_LAST_SYNC_ERROR, ownerUid), null)
+
+    fun setLastSyncError(message: String?, ownerUid: String? = null) {
+        if (message == null) clearLastSyncError(ownerUid)
+        else prefs.edit().putString(statusKey(KEY_LAST_SYNC_ERROR, ownerUid), message).apply()
     }
 
-    fun setLastSyncError(message: String?) {
-        if (message == null) {
-            clearLastSyncError()
-        } else {
-            prefs.edit().putString(KEY_LAST_SYNC_ERROR, message).apply()
-        }
-    }
-
-    fun clearLastSyncError() {
-        prefs.edit().remove(KEY_LAST_SYNC_ERROR).apply()
+    fun clearLastSyncError(ownerUid: String? = null) {
+        prefs.edit().remove(statusKey(KEY_LAST_SYNC_ERROR, ownerUid)).apply()
     }
 
     /** Clears sync state that belongs to the account being permanently deleted. */
     fun clearAccountState(ownerUid: String) {
         if (ownerUid.isBlank()) return
-        prefs.edit()
+        val editor = prefs.edit()
             .remove(KEY_PREFIX_INITIAL_RESTORE + ownerUid)
-            .remove(KEY_AUTOMATIC_SYNC_ENABLED)
-            .remove(KEY_LAST_SUCCESSFUL_SYNC_AT)
-            .remove(KEY_LAST_SYNC_ATTEMPT_AT)
-            .remove(KEY_LAST_SYNC_ERROR)
-            .apply()
+            .remove(statusKey(KEY_LAST_SUCCESSFUL_SYNC_AT, ownerUid))
+            .remove(statusKey(KEY_LAST_SYNC_ATTEMPT_AT, ownerUid))
+            .remove(statusKey(KEY_LAST_SYNC_ERROR, ownerUid))
+        if (com.example.data.ActiveAccountStore.getActiveUid(appContext).let { it.isBlank() || it == ownerUid }) {
+            editor.remove(KEY_AUTOMATIC_SYNC_ENABLED)
+                .remove(KEY_LAST_SUCCESSFUL_SYNC_AT)
+                .remove(KEY_LAST_SYNC_ATTEMPT_AT)
+                .remove(KEY_LAST_SYNC_ERROR)
+        }
+        editor.apply()
     }
 
     companion object {

@@ -2,7 +2,7 @@ package com.example.ai.chat.voice
 
 import android.content.Context
 import android.media.MediaPlayer
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.data.security.AIQuotaManager
 import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.CancellableContinuation

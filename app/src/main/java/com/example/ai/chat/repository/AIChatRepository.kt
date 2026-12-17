@@ -277,7 +277,7 @@ class DefaultAIChatRepository(
     } catch (t: Throwable) {
         AIProviderResult.Failure(
             providerName = "Router",
-            errorMessage = t.message?.takeIf { it.isNotBlank() } ?: "I'm sorry, something went wrong while contacting the AI service. Please try again.",
+            errorMessage = "I'm sorry, something went wrong while contacting the AI service. Please try again.",
             isRetryable = true
         )
     }

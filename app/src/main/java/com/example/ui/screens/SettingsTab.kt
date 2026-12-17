@@ -29,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.core.content.FileProvider
 import com.example.R
 import com.example.ui.viewmodel.CRMViewModel
 import com.example.ui.viewmodel.AuthViewModel
@@ -37,8 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.launch
-import java.io.File
-import java.io.FileOutputStream
+import kotlinx.coroutines.withContext
 import android.os.Build
 import android.os.PowerManager
 import android.content.ContentValues
@@ -102,6 +100,7 @@ fun SettingsTab(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    val currentUser by authViewModel.currentUser.collectAsStateWithLifecycle()
     val darkModeEnabled by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val activeLanguageMeta by viewModel.activeLanguageMetadata.collectAsStateWithLifecycle()
@@ -118,6 +117,7 @@ fun SettingsTab(
     var restoreProgressStatus by remember { mutableStateOf<String?>(null) }
     var localExportProgressStatus by remember { mutableStateOf<String?>(null) }
     var localImportProgressStatus by remember { mutableStateOf<String?>(null) }
+    var localImportOwnerUid by remember { mutableStateOf<String?>(null) }
     val activeOperationProgress = backupProgressStatus ?: restoreProgressStatus ?: localExportProgressStatus ?: localImportProgressStatus ?: progressStatus
 
     var successDialogMsg by remember { mutableStateOf<String?>(null) }
@@ -130,6 +130,8 @@ fun SettingsTab(
     var showCloudRestoreConfirm by remember { mutableStateOf(false) }
     var showLocalExportConfirm by remember { mutableStateOf(false) }
     var showLocalImportConfirm by remember { mutableStateOf(false) }
+    var showLegacyClaimConfirm by remember { mutableStateOf(false) }
+    var legacyLeadCount by remember { mutableStateOf(0) }
     var showBackupSuccessCard by remember { mutableStateOf(false) }
 
     LaunchedEffect(showBackupSuccessCard) {
@@ -146,7 +148,7 @@ fun SettingsTab(
     val isOperationRunning = activeOperationProgress != null || isSyncingNow
     val pendingUploadsCount = remember { mutableStateOf(0) }
     val unresolvedConflictsCount = remember { mutableStateOf(0) }
-    var lastSyncError by remember { mutableStateOf(syncPreferences.getLastSyncError()) }
+    var lastSyncError by remember { mutableStateOf(currentUser?.uid?.let { syncPreferences.getLastSyncError(it) }) }
     
     fun isNetworkAvailable(ctx: Context): Boolean {
         val connectivityManager = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
@@ -159,10 +161,10 @@ fun SettingsTab(
     LaunchedEffect(Unit) {
         while(true) {
             isNetworkOnline = isNetworkAvailable(context)
-            lastSyncError = syncPreferences.getLastSyncError()
             try {
                 val db = AppDatabase.getDatabase(context)
                 val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
+                lastSyncError = syncPreferences.getLastSyncError(currentUid)
                 pendingUploadsCount.value = db.syncDao.getPendingCount(currentUid)
                 unresolvedConflictsCount.value = db.syncDao.countUnresolvedConflicts(currentUid)
             } catch(e: Exception) {
@@ -178,32 +180,38 @@ fun SettingsTab(
     ) { uri ->
         if (uri != null) {
             coroutineScope.launch {
-                localImportProgressStatus = "Preparing..."
-                kotlinx.coroutines.delay(600)
-                localImportProgressStatus = "Restoring..."
-                kotlinx.coroutines.delay(1000)
+                localImportProgressStatus = context.getString(R.string.backup_progress_preparing)
                 try {
-                    val inputStr = context.contentResolver.openInputStream(uri)?.use { stream ->
-                        stream.bufferedReader().use { it.readText() }
-                    } ?: ""
-                    
-                    val summary = viewModel.importBackupJson(inputStr)
-                    localImportProgressStatus = "Finalizing..."
-                    kotlinx.coroutines.delay(500)
-                    localImportProgressStatus = null
-                    
-                    if (summary.contains("Error") || summary.contains("Failed")) {
-                        errorDialogMsg = "Local Import Failed"
-                        errorDialogGuidance = "We were unable to parse the backup JSON payload. Please verify that this is a valid LifeFresh backup file."
-                    } else {
-                        successDialogMsg = "Local Backup Restored"
-                        val countLabel = summary.replace("Import Complete!", "").trim()
-                        successDialogTimestamp = "$countLabel\nTime: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                    val inputStr = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream -> com.example.data.backup.LocalBackupCodec.readBounded(stream) }
+                            ?: throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.INVALID_JSON)
                     }
-                } catch (e: Exception) {
+                    if (localImportOwnerUid.isNullOrBlank()) throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+                    localImportProgressStatus = context.getString(R.string.backup_progress_restoring)
+                    val result = viewModel.importBackupJson(inputStr, localImportOwnerUid)
+                    val summary = result.summary(context)
+                    localImportProgressStatus = context.getString(R.string.backup_progress_finalizing)
                     localImportProgressStatus = null
-                    errorDialogMsg = "Import Error"
-                    errorDialogGuidance = "Failed to read chosen backup file. Please verify file access permissions and try again."
+                    
+                    if (!result.success) {
+                        errorDialogMsg = context.getString(R.string.backup_import_failed)
+                        errorDialogGuidance = com.example.data.backup.backupErrorMessage(result.error, context)
+                    } else {
+                        successDialogMsg = context.getString(if (result.invalid > 0) R.string.backup_import_warning else R.string.backup_import_success)
+                        successDialogTimestamp = context.getString(R.string.backup_import_time, summary, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: com.example.data.backup.BackupException) {
+                    localImportProgressStatus = null
+                    errorDialogMsg = context.getString(R.string.backup_import_error)
+                    errorDialogGuidance = com.example.data.backup.backupErrorMessage(e.error, context)
+                } catch (_: Exception) {
+                    localImportProgressStatus = null
+                    errorDialogMsg = context.getString(R.string.backup_import_error)
+                    errorDialogGuidance = context.getString(R.string.backup_read_failed)
+                } finally {
+                    localImportProgressStatus = null
                 }
             }
         }
@@ -245,14 +253,13 @@ fun SettingsTab(
     var confirmProfilePasswordVisible by remember { mutableStateOf(false) }
     var isChangingPassword by remember { mutableStateOf(false) }
     var isSendingPasswordReset by remember { mutableStateOf(false) }
-    var showRequestDeletionConfirmDialog by remember { mutableStateOf(false) }
     var infoDialogTitle by remember { mutableStateOf<String?>(null) }
     var infoDialogMessage by remember { mutableStateOf<String?>(null) }
     val deletionNotice by authViewModel.deletionNotice.collectAsStateWithLifecycle()
     LaunchedEffect(deletionNotice) {
         val notice = deletionNotice
         if (!notice.isNullOrBlank()) {
-            infoDialogTitle = "Account Update"
+            infoDialogTitle = context.getString(R.string.settings_account_update)
             infoDialogMessage = notice
             authViewModel.clearDeletionNotice()
         }
@@ -263,12 +270,18 @@ fun SettingsTab(
     var deleteAccountPasswordVisible by remember { mutableStateOf(false) }
     var deleteAccountLocalError by remember { mutableStateOf<String?>(null) }
 
-    val currentUser by authViewModel.currentUser.collectAsStateWithLifecycle()
     val accountDeletionState by authViewModel.accountDeletionState.collectAsStateWithLifecycle()
     val isGoogle = currentUser?.providerData?.any { it.providerId == "google.com" } == true
     val usesPasswordProvider = currentUser?.providerData?.any { it.providerId == "password" } == true
     val isAnonymous = currentUser?.isAnonymous == true
     val isGuest = currentUser == null || isAnonymous
+    LaunchedEffect(currentUser?.uid) { lastSyncError = syncPreferences.getLastSyncError(currentUser?.uid) }
+
+    LaunchedEffect(currentUser?.uid, activeSubScreen) {
+        if (activeSubScreen == "cloud" && currentUser != null && !isGuest) {
+            viewModel.getLegacyLeadCount { legacyLeadCount = it }
+        } else legacyLeadCount = 0
+    }
 
     val accountDeletionGoogleOptions = remember {
         GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
@@ -294,7 +307,7 @@ fun SettingsTab(
                     authViewModel.deleteAccountWithGoogleCredential(token)
                 }
             } catch (e: Exception) {
-                deleteAccountLocalError = e.localizedMessage ?: context.getString(R.string.settings_google_verify_failed)
+                deleteAccountLocalError = context.getString(R.string.settings_google_verify_failed)
             }
         } else {
             deleteAccountLocalError = context.getString(R.string.settings_google_verify_cancelled)
@@ -344,7 +357,7 @@ fun SettingsTab(
         val sdf = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.getDefault())
         sdf.format(java.util.Date(creationTimestamp))
     } else {
-        "Not available"
+        stringResource(R.string.settings_cloud_not_available)
     }
 
     val topScrollState = rememberScrollState()
@@ -625,6 +638,7 @@ fun SettingsTab(
                 val isChecking = remember { mutableStateOf(false) }
                 val allLeadsList by viewModel.allLeadsList.collectAsStateWithLifecycle()
                 val isGuest = currentUser == null || isAnonymous
+    LaunchedEffect(currentUser?.uid) { lastSyncError = syncPreferences.getLastSyncError(currentUser?.uid) }
 
                 Column(
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -682,7 +696,7 @@ fun SettingsTab(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Lock,
-                                            contentDescription = "Locked",
+                                            contentDescription = stringResource(R.string.cd_locked),
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(32.dp)
                                         )
@@ -714,11 +728,11 @@ fun SettingsTab(
                                         modifier = Modifier.align(Alignment.Start)
                                     ) {
                                         listOf(
-                                            "Automatic Cloud Sync",
-                                            "Cloud Backup",
-                                            "Cloud Restore",
-                                            "Multi-device Sync",
-                                            "Secure Recovery"
+                                            stringResource(R.string.settings_auto_sync),
+                                            stringResource(R.string.settings_cloud_backup),
+                                            stringResource(R.string.settings_cloud_restore),
+                                            stringResource(R.string.settings_cloud_multidevice),
+                                            stringResource(R.string.settings_cloud_recovery)
                                         ).forEach { benefit ->
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -726,7 +740,7 @@ fun SettingsTab(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Check,
-                                                    contentDescription = "Included",
+                                                    contentDescription = stringResource(R.string.cd_included),
                                                     tint = LifeFreshGreen,
                                                     modifier = Modifier.size(16.dp)
                                                 )
@@ -759,25 +773,25 @@ fun SettingsTab(
                             }
                         } else {
                             // Signed-In Cloud Experience
-                            val lastSuccessTime = syncPreferences.getLastSuccessfulSyncAt()
+                            val lastSuccessTime = syncPreferences.getLastSuccessfulSyncAt(currentUser?.uid)
                             val lastBackupTimeStr = if (lastSuccessTime > 0L) {
                                 val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
                                 sdf.format(java.util.Date(lastSuccessTime))
-                            } else "Never Synced"
+                            } else stringResource(R.string.sync_never)
 
                             val automaticSyncStatusText = when {
-                                !autoSyncEnabled -> "Automatic sync is off"
+                                !autoSyncEnabled -> stringResource(R.string.settings_sync_auto_off)
                                 !isNetworkOnline && pendingUploadsCount.value > 0 -> {
                                     val count = pendingUploadsCount.value
-                                    "$count ${if (count == 1) "change" else "changes"} waiting for internet"
+                                    stringResource(R.string.settings_sync_changes_internet, count)
                                 }
-                                !isNetworkOnline -> "Waiting for internet"
+                                !isNetworkOnline -> stringResource(R.string.settings_sync_wait_internet)
                                 pendingUploadsCount.value > 0 -> {
                                     val count = pendingUploadsCount.value
-                                    "$count ${if (count == 1) "change" else "changes"} waiting to sync"
+                                    stringResource(R.string.settings_sync_changes_pending, count)
                                 }
-                                lastSyncError != null -> "Sync needs attention"
-                                else -> "Up to date"
+                                lastSyncError != null -> stringResource(R.string.settings_sync_attention)
+                                else -> stringResource(R.string.settings_sync_up_to_date)
                             }
                             val automaticSyncStatusColor = when {
                                 !autoSyncEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -813,7 +827,7 @@ fun SettingsTab(
                                                 color = LifeFreshGreen
                                             )
                                             Text(
-                                                text = stringResource(R.string.settings_leads_secured, allLeadsList.size),
+                                                text = stringResource(R.string.settings_leads_secured, allLeadsList.count { !it.isDraft }),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
@@ -824,7 +838,7 @@ fun SettingsTab(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
-                                                contentDescription = "Dismiss",
+                                                contentDescription = stringResource(R.string.common_dismiss),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(16.dp)
                                             )
@@ -860,17 +874,17 @@ fun SettingsTab(
                                             color = LifeFreshGreen.copy(alpha = 0.15f)
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.settings_connected),
+                                                text = stringResource(if (isNetworkOnline) R.string.settings_cloud_online_badge else R.string.settings_sync_wait_internet),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = LifeFreshGreen,
+                                                color = if (isNetworkOnline) LifeFreshGreen else MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("cloud_protection_status_badge")
                                             )
                                         }
                                     }
 
                                     Text(
-                                        text = stringResource(R.string.settings_cloud_connected),
+                                        text = stringResource(if (isNetworkOnline) R.string.settings_cloud_online else R.string.settings_cloud_offline),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -887,7 +901,7 @@ fun SettingsTab(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = currentUser?.email ?: "None",
+                                            text = currentUser?.email ?: stringResource(R.string.settings_sync_none),
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
@@ -929,8 +943,8 @@ fun SettingsTab(
                                             checked = autoSyncEnabled,
                                             onCheckedChange = { checked ->
                                                 if (isGuest) {
-                                                    errorDialogMsg = "Authentication Required"
-                                                    errorDialogGuidance = "Guests cannot execute cloud actions. Please sign in to continue."
+                                                    errorDialogMsg = context.getString(R.string.settings_cloud_auth_required)
+                                                    errorDialogGuidance = context.getString(R.string.settings_cloud_guest_actions)
                                                     return@Switch
                                                 }
                                                 autoSyncEnabled = checked
@@ -959,7 +973,7 @@ fun SettingsTab(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            "Sync status",
+                                            stringResource(R.string.settings_sync_status),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1024,11 +1038,11 @@ fun SettingsTab(
                                             )
 
                                             val stageText = when (backupProgressStatus) {
-                                                "Preparing..." -> "Stage: Preparing data..."
-                                                "Uploading..." -> "Stage: Uploading records..."
-                                                "Deleting..." -> "Stage: Deleting cloud backup..."
-                                                "Finalizing..." -> "Stage: Finalizing..."
-                                                else -> "Stage: Processing..."
+                                                "Preparing..." -> stringResource(R.string.settings_cloud_stage_prepare)
+                                                "Uploading..." -> stringResource(R.string.settings_cloud_stage_upload)
+                                                "Deleting..." -> stringResource(R.string.settings_cloud_stage_delete)
+                                                "Finalizing..." -> stringResource(R.string.settings_cloud_stage_finalize)
+                                                else -> stringResource(R.string.settings_cloud_stage_processing)
                                             }
 
                                             Text(
@@ -1062,7 +1076,7 @@ fun SettingsTab(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(stringResource(R.string.settings_db_size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                Text(stringResource(R.string.settings_leads_included, allLeadsList.size), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+                                                Text(stringResource(R.string.settings_leads_included, allLeadsList.count { !it.isDraft }), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
                                             }
 
                                             Spacer(modifier = Modifier.height(4.dp))
@@ -1070,8 +1084,8 @@ fun SettingsTab(
                                             Button(
                                                 onClick = {
                                                     if (isGuest) {
-                                                        errorDialogMsg = "Authentication Required"
-                                                        errorDialogGuidance = "Guests cannot execute cloud actions. Please sign in to continue."
+                                                        errorDialogMsg = context.getString(R.string.settings_cloud_auth_required)
+                                                        errorDialogGuidance = context.getString(R.string.settings_cloud_guest_actions)
                                                         return@Button
                                                     }
                                                     showCloudBackupConfirm = true
@@ -1087,8 +1101,8 @@ fun SettingsTab(
                                             OutlinedButton(
                                                 onClick = {
                                                     if (isGuest) {
-                                                        errorDialogMsg = "Authentication Required"
-                                                        errorDialogGuidance = "Guests cannot execute cloud actions. Please sign in to continue."
+                                                        errorDialogMsg = context.getString(R.string.settings_cloud_auth_required)
+                                                        errorDialogGuidance = context.getString(R.string.settings_cloud_guest_actions)
                                                         return@OutlinedButton
                                                     }
                                                     showDeleteCloudBackupConfirm = true
@@ -1165,11 +1179,11 @@ fun SettingsTab(
                                             )
 
                                             val stageText = when (restoreProgressStatus) {
-                                                "Checking cloud backup..." -> "Stage: Checking cloud backup..."
-                                                "Preparing..." -> "Stage: Preparing restore..."
-                                                "Restoring..." -> "Stage: Restoring records..."
-                                                "Finalizing..." -> "Stage: Finalizing database..."
-                                                else -> "Stage: Processing..."
+                                                "Checking cloud backup..." -> stringResource(R.string.settings_cloud_stage_check)
+                                                "Preparing..." -> stringResource(R.string.settings_cloud_stage_restore_prepare)
+                                                "Restoring..." -> stringResource(R.string.settings_cloud_stage_restore)
+                                                "Finalizing..." -> stringResource(R.string.settings_cloud_stage_restore_finalize)
+                                                else -> stringResource(R.string.settings_cloud_stage_processing)
                                             }
 
                                             Text(
@@ -1203,7 +1217,7 @@ fun SettingsTab(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(stringResource(R.string.settings_cloud_records), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                val countText = totalCloudCustomersVal?.let { "$it Leads" } ?: "Not available"
+                                                val countText = totalCloudCustomersVal?.let { stringResource(R.string.settings_cloud_count, it) } ?: stringResource(R.string.settings_cloud_not_available)
                                                 Text(countText, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
                                             }
 
@@ -1212,19 +1226,19 @@ fun SettingsTab(
                                             Button(
                                                 onClick = {
                                                     if (isGuest) {
-                                                        errorDialogMsg = "Authentication Required"
-                                                        errorDialogGuidance = "Guests cannot execute cloud actions. Please sign in to continue."
+                                                        errorDialogMsg = context.getString(R.string.settings_cloud_auth_required)
+                                                        errorDialogGuidance = context.getString(R.string.settings_cloud_guest_actions)
                                                         return@Button
                                                     }
                                                     restoreProgressStatus = "Checking cloud backup..."
                                                     viewModel.queryCloudBackupStatus { success, message, count ->
                                                         restoreProgressStatus = null
                                                         if (!success) {
-                                                            errorDialogMsg = "Cloud Check Failed"
+                                                            errorDialogMsg = context.getString(R.string.settings_cloud_check_failed)
                                                             errorDialogGuidance = message
                                                         } else if ((count ?: 0) <= 0) {
-                                                            infoDialogTitle = "No Cloud Backup Available"
-                                                            infoDialogMessage = "You haven't backed up any leads yet. Create a cloud backup first, then you can restore it here."
+                                                            infoDialogTitle = context.getString(R.string.settings_cloud_no_backup)
+                                                            infoDialogMessage = if (message == context.getString(R.string.crm_cloud_drafts_only)) message else context.getString(R.string.settings_cloud_no_backup_desc)
                                                         } else {
                                                             showCloudRestoreConfirm = true
                                                         }
@@ -1246,8 +1260,8 @@ fun SettingsTab(
                             OutlinedButton(
                                 onClick = {
                                     if (isGuest) {
-                                        errorDialogMsg = "Authentication Required"
-                                        errorDialogGuidance = "Guests cannot view sync details. Please sign in to continue."
+                                        errorDialogMsg = context.getString(R.string.settings_cloud_auth_required)
+                                        errorDialogGuidance = context.getString(R.string.settings_cloud_guest_details)
                                         return@OutlinedButton
                                     }
                                     showSyncDetailsDialog = true
@@ -1315,7 +1329,10 @@ fun SettingsTab(
                             icon = Icons.Default.FileUpload,
                             testTag = "btn_export_backup",
                             onClick = {
-                                if (allLeadsList.isEmpty()) {
+                                if (currentUser == null || currentUser?.uid.isNullOrBlank()) {
+                                    errorDialogMsg = context.getString(R.string.backup_import_error)
+                                    errorDialogGuidance = com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context)
+                                } else if (allLeadsList.isEmpty()) {
                                     infoDialogTitle = context.getString(R.string.settings_nothing_to_backup)
                                     infoDialogMessage = context.getString(R.string.settings_nothing_to_backup_desc)
                                 } else {
@@ -1333,6 +1350,16 @@ fun SettingsTab(
                             onClick = { showLocalImportConfirm = true }
                         )
 
+                        if (!isGuest && legacyLeadCount > 0) {
+                            PremiumActionCard(
+                                title = stringResource(R.string.settings_legacy_claim_title),
+                                subtitle = stringResource(R.string.settings_legacy_claim_sub, legacyLeadCount),
+                                icon = Icons.Default.Restore,
+                                testTag = "btn_claim_legacy_data",
+                                onClick = { showLegacyClaimConfirm = true }
+                            )
+                        }
+
                         // Local Action 3: Share Backup
                         PremiumActionCard(
                             title = stringResource(R.string.settings_share_file),
@@ -1340,34 +1367,30 @@ fun SettingsTab(
                             icon = Icons.Default.Share,
                             testTag = "btn_share_backup",
                             onClick = {
-                                val data = viewModel.exportBackupJson()
-                                if (data == "[]") {
-                                    infoDialogTitle = context.getString(R.string.settings_nothing_to_share)
-                                    infoDialogMessage = context.getString(R.string.settings_nothing_to_share_desc)
-                                    return@PremiumActionCard
-                                }
-                                try {
-                                    val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
-                                    val displayName = "LifeFresh_Backup_$timestamp.json"
-                                    
-                                    val tempFile = File(context.cacheDir, displayName)
-                                    FileOutputStream(tempFile).use { fos ->
-                                        fos.write(data.toByteArray())
+                                val expectedOwner = currentUser?.uid
+                                coroutineScope.launch {
+                                    try {
+                                        val data = viewModel.exportBackupJson(expectedOwner)
+                                        if (com.example.data.backup.LocalBackupCodec.isEmpty(data)) {
+                                            infoDialogTitle = context.getString(R.string.settings_nothing_to_share)
+                                            infoDialogMessage = context.getString(R.string.settings_nothing_to_share_desc)
+                                            return@launch
+                                        }
+                                        val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US).format(Date())
+                                        val displayName = "LifeFresh_Backup_$timestamp.json"
+                                        val share = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            com.example.data.backup.SecureExportFiles.shareJson(context, data, displayName)
+                                        }
+                                        context.startActivity(Intent.createChooser(share, context.getString(R.string.settings_share_backup)))
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: com.example.data.backup.BackupException) {
+                                        errorDialogMsg = context.getString(R.string.backup_share_error)
+                                        errorDialogGuidance = com.example.data.backup.backupErrorMessage(e.error, context)
+                                    } catch (_: Exception) {
+                                        errorDialogMsg = context.getString(R.string.backup_share_error)
+                                        errorDialogGuidance = context.getString(R.string.backup_share_failed)
                                     }
-
-                                    val authority = "${context.packageName}.fileprovider"
-                                    val fileUri = FileProvider.getUriForFile(context, authority, tempFile)
-
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/json"
-                                        putExtra(Intent.EXTRA_STREAM, fileUri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share Backup"))
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                    errorDialogMsg = "Share Error"
-                                    errorDialogGuidance = "An error occurred while building the share intent: ${e.localizedMessage}"
                                 }
                             }
                         )
@@ -1413,11 +1436,7 @@ fun SettingsTab(
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
-                                val dangerText = if (isGuest) {
-                                    "This action will permanently erase your local CRM database and delete all pending reminders. This cannot be undone."
-                                } else {
-                                    "This action will permanently erase your local CRM database and delete all pending reminders. This cannot be undone. Your cloud backup will not be deleted."
-                                }
+                                val dangerText = context.getString(if (isGuest) R.string.settings_local_danger_guest else R.string.settings_local_danger_account)
                                 Text(
                                     text = dangerText,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1449,10 +1468,10 @@ fun SettingsTab(
                     displayNameStr = displayNameStr,
                     emailStr = emailStr,
                     onBack = { activeSubScreen = null },
-                    onRequestAccountDeletion = { showRequestDeletionConfirmDialog = true },
+                    onRequestAccountDeletion = { showDeleteAccountDialog = true },
                     onGuestNotice = {
-                        errorDialogMsg = "Guest Mode"
-                        errorDialogGuidance = "Guest profiles do not have cloud account data. To clear local guest records from this device, use 'Delete Local Data' under Cloud Backup."
+                        errorDialogMsg = context.getString(R.string.settings_guest_mode_title)
+                        errorDialogGuidance = context.getString(R.string.settings_guest_delete_guidance)
                     }
                 )
             }
@@ -1731,12 +1750,12 @@ fun SettingsTab(
                         )
                     }
 
-                    if (deletionFailure?.cloudDataDeleted == true) {
+                    if (deletionFailure?.cloudDataDeleted == true && deletionFailure.stage != com.example.account.AccountDeletionStage.SESSION) {
                         Text(
                             text = if (deletionFailure.localDataDeleted) {
-                                "Cloud and local records were removed, but authentication cleanup needs another attempt."
+                                context.getString(R.string.settings_deletion_partial_auth)
                             } else {
-                                "Cloud records were removed, but local/account cleanup needs another attempt."
+                                context.getString(R.string.settings_deletion_partial_local)
                             },
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelSmall
@@ -1795,7 +1814,8 @@ fun SettingsTab(
     }
 
     if (showSyncDetailsDialog) {
-        var workerStateText by remember { mutableStateOf("Querying...") }
+        val queryingText = stringResource(R.string.settings_sync_querying)
+        var workerStateText by remember { mutableStateOf(queryingText) }
         var isCheckingConn by remember { mutableStateOf(false) }
         val isGuestUser = currentUser == null || isAnonymous
         LaunchedEffect(Unit) {
@@ -1805,10 +1825,10 @@ fun SettingsTab(
                 workerStateText = if (infos.isNotEmpty()) {
                     infos.first().state.name
                 } else {
-                    "Not Scheduled"
+                    context.getString(R.string.settings_sync_not_scheduled)
                 }
             } catch(e: Exception) {
-                workerStateText = "Unknown"
+                workerStateText = context.getString(R.string.settings_sync_unknown)
             }
         }
 
@@ -1846,16 +1866,16 @@ fun SettingsTab(
                     }
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_last_sync), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val lastSuccessTime = syncPreferences.getLastSuccessfulSyncAt()
+                        val lastSuccessTime = syncPreferences.getLastSuccessfulSyncAt(currentUser?.uid)
                         val lastSuccessStr = if (lastSuccessTime > 0L) {
                             val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
                             sdf.format(java.util.Date(lastSuccessTime))
-                        } else "Never Synced"
+                        } else stringResource(R.string.sync_never)
                         Text(lastSuccessStr, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                     }
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_last_error), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(lastSyncError ?: "None", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(lastSyncError?.let { context.getString(if (it == "Some changes still need attention or retry.") R.string.settings_sync_attention else R.string.crm_cloud_failed) } ?: stringResource(R.string.settings_sync_none), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.settings_db_version), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1875,8 +1895,8 @@ fun SettingsTab(
                     OutlinedButton(
                         onClick = {
                             if (isGuestUser) {
-                                errorDialogMsg = "Authentication Required"
-                                errorDialogGuidance = "Guests cannot execute cloud actions. Please sign in to continue."
+                                errorDialogMsg = context.getString(R.string.settings_cloud_auth_required)
+                                errorDialogGuidance = context.getString(R.string.settings_cloud_guest_actions)
                                 showSyncDetailsDialog = false
                                 return@OutlinedButton
                             }
@@ -1884,10 +1904,10 @@ fun SettingsTab(
                             viewModel.queryCloudBackupStatus { success, message, count ->
                                 isCheckingConn = false
                                 if (success) {
-                                    successDialogMsg = "Cloud Connection Verified"
-                                    successDialogTimestamp = "Found: ${count ?: 0} clients safely stored in cloud storage."
+                                    successDialogMsg = context.getString(R.string.settings_cloud_connection_verified)
+                                    successDialogTimestamp = message
                                 } else {
-                                    errorDialogMsg = "Connection Error"
+                                    errorDialogMsg = context.getString(R.string.settings_cloud_connection_error)
                                     errorDialogGuidance = message
                                 }
                             }
@@ -2189,11 +2209,11 @@ fun SettingsTab(
                                     kotlinx.coroutines.delay(500)
                                     backupProgressStatus = null
                                     if (success) {
-                                        successDialogMsg = "Cloud Sync Completed"
-                                        successDialogTimestamp = "Message: $message\nTime: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                                        successDialogMsg = context.getString(R.string.settings_cloud_sync_complete)
+                                        successDialogTimestamp = context.getString(R.string.backup_import_time, message, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
                                         showBackupSuccessCard = true
                                     } else {
-                                        errorDialogMsg = "Sync Upload Failed"
+                                        errorDialogMsg = context.getString(R.string.settings_cloud_upload_failed)
                                         errorDialogGuidance = message
                                     }
                                 }
@@ -2265,10 +2285,10 @@ fun SettingsTab(
                                     kotlinx.coroutines.delay(400)
                                     backupProgressStatus = null
                                     if (success) {
-                                        successDialogMsg = "Cloud Backup Deleted"
-                                        successDialogTimestamp = "$message\nTime: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                                        successDialogMsg = context.getString(R.string.settings_cloud_delete_complete)
+                                        successDialogTimestamp = context.getString(R.string.backup_import_time, message, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
                                     } else {
-                                        errorDialogMsg = "Delete Cloud Backup Failed"
+                                        errorDialogMsg = context.getString(R.string.settings_cloud_delete_failed_title)
                                         errorDialogGuidance = message
                                     }
                                 }
@@ -2362,10 +2382,10 @@ fun SettingsTab(
                                     kotlinx.coroutines.delay(500)
                                     restoreProgressStatus = null
                                     if (success) {
-                                        successDialogMsg = "Restore Complete"
+                                        successDialogMsg = context.getString(R.string.settings_cloud_restore_complete)
                                         successDialogTimestamp = message
                                     } else {
-                                        errorDialogMsg = "Cloud Sync Error"
+                                        errorDialogMsg = context.getString(R.string.settings_cloud_sync_error)
                                         errorDialogGuidance = message
                                     }
                                 }
@@ -2427,42 +2447,43 @@ fun SettingsTab(
                 Button(
                     onClick = {
                         showLocalExportConfirm = false
+                        val expectedOwner = currentUser?.uid
                         coroutineScope.launch {
-                            localExportProgressStatus = "Preparing..."
-                            kotlinx.coroutines.delay(500)
-                            localExportProgressStatus = "Uploading..."
-                            kotlinx.coroutines.delay(800)
-                            val data = viewModel.exportBackupJson()
-                            if (data == "[]") {
-                                localExportProgressStatus = null
-                                infoDialogTitle = context.getString(R.string.settings_nothing_to_backup)
-                                infoDialogMessage = context.getString(R.string.settings_nothing_to_backup_desc)
-                                return@launch
-                            }
-                            
+                            localExportProgressStatus = context.getString(R.string.backup_progress_preparing)
                             try {
-                                val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
+                                val data = viewModel.exportBackupJson(expectedOwner)
+                                if (com.example.data.backup.LocalBackupCodec.isEmpty(data)) {
+                                    localExportProgressStatus = null
+                                    infoDialogTitle = context.getString(R.string.settings_nothing_to_backup)
+                                    infoDialogMessage = context.getString(R.string.settings_nothing_to_backup_desc)
+                                    return@launch
+                                }
+                                val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US).format(Date())
                                 val displayName = "LifeFresh_Backup_$timestamp.json"
-                                val savedUri = saveBackupToDownloads(context, data, displayName)
-                                localExportProgressStatus = "Finalizing..."
-                                kotlinx.coroutines.delay(500)
+                                localExportProgressStatus = context.getString(R.string.backup_progress_saving)
+                                val savedUri = withContext(kotlinx.coroutines.Dispatchers.IO) { saveBackupToDownloads(context, data, displayName) }
+                                localExportProgressStatus = context.getString(R.string.backup_progress_finalizing)
                                 localExportProgressStatus = null
                                 if (savedUri != null) {
-                                    val pathText = if (savedUri.scheme == "content") {
-                                        "Downloads/$displayName"
-                                    } else {
-                                        savedUri.path ?: "Downloads/$displayName"
-                                    }
-                                    successDialogMsg = "Database Backup Exported"
-                                    successDialogTimestamp = "Saved to Downloads: $displayName\nTimestamp: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                                    successDialogMsg = context.getString(R.string.backup_export_success)
+                                    val location = com.example.data.backup.SecureExportFiles.displayLocation(context, savedUri)
+                                    successDialogTimestamp = context.getString(R.string.backup_export_saved, location, displayName, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
                                 } else {
-                                    errorDialogMsg = "Export Failed"
-                                    errorDialogGuidance = "We were unable to write the backup file to your local storage. Please check storage space."
+                                    errorDialogMsg = context.getString(R.string.backup_export_failed)
+                                    errorDialogGuidance = context.getString(R.string.backup_export_storage)
                                 }
-                            } catch (e: Exception) {
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: com.example.data.backup.BackupException) {
                                 localExportProgressStatus = null
-                                errorDialogMsg = "Export Error"
-                                errorDialogGuidance = "An unexpected error occurred: ${e.localizedMessage}"
+                                errorDialogMsg = context.getString(R.string.backup_export_error)
+                                errorDialogGuidance = com.example.data.backup.backupErrorMessage(e.error, context)
+                            } catch (_: Exception) {
+                                localExportProgressStatus = null
+                                errorDialogMsg = context.getString(R.string.backup_export_error)
+                                errorDialogGuidance = context.getString(R.string.backup_export_storage)
+                            } finally {
+                                localExportProgressStatus = null
                             }
                         }
                     },
@@ -2521,7 +2542,11 @@ fun SettingsTab(
                 Button(
                     onClick = {
                         showLocalImportConfirm = false
-                        backupFilePickerLauncher.launch("application/json")
+                        localImportOwnerUid = currentUser?.uid
+                        if (localImportOwnerUid.isNullOrBlank()) {
+                            errorDialogMsg = context.getString(R.string.backup_import_error)
+                            errorDialogGuidance = com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context)
+                        } else backupFilePickerLauncher.launch("application/json")
                     },
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LifeFreshGreen),
@@ -2541,6 +2566,28 @@ fun SettingsTab(
                     Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Medium)
                 }
             }
+        )
+    }
+
+    if (showLegacyClaimConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLegacyClaimConfirm = false },
+            title = { Text(stringResource(R.string.settings_legacy_claim_title)) },
+            text = { Text(stringResource(R.string.settings_legacy_claim_msg)) },
+            confirmButton = { TextButton(onClick = {
+                showLegacyClaimConfirm = false
+                viewModel.claimLegacyLeads { success, count ->
+                    if (success) {
+                        legacyLeadCount = 0
+                        infoDialogTitle = context.getString(R.string.settings_legacy_claim_title)
+                        infoDialogMessage = context.getString(R.string.settings_legacy_claim_success, count)
+                    } else {
+                        errorDialogMsg = context.getString(R.string.settings_legacy_claim_title)
+                        errorDialogGuidance = context.getString(R.string.settings_legacy_claim_failed)
+                    }
+                }
+            }) { Text(stringResource(R.string.common_confirm)) } },
+            dismissButton = { TextButton(onClick = { showLegacyClaimConfirm = false }) { Text(stringResource(R.string.common_cancel)) } }
         )
     }
 
@@ -2579,16 +2626,15 @@ fun SettingsTab(
                     onClick = {
                         showResetConfirmAlert = false
                         coroutineScope.launch {
-                            progressStatus = "Preparing..."
-                            kotlinx.coroutines.delay(400)
+                            progressStatus = context.getString(R.string.backup_progress_preparing)
                             viewModel.resetAllData { success, resultMsg ->
                                 progressStatus = null
                                 if (success) {
-                                    successDialogMsg = "CRM Database Reset"
-                                    successDialogTimestamp = "$resultMsg\nTimestamp: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                                    successDialogMsg = context.getString(R.string.settings_local_reset_title)
+                                    successDialogTimestamp = resultMsg
                                 } else {
-                                    successDialogMsg = "Action Blocked"
-                                    successDialogTimestamp = "$resultMsg\nTimestamp: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                                    errorDialogMsg = context.getString(R.string.settings_local_reset_blocked)
+                                    errorDialogGuidance = resultMsg
                                 }
                             }
                         }
@@ -2957,73 +3003,6 @@ fun SettingsTab(
                     enabled = !isChangingPassword && !isSendingPasswordReset
                 ) {
                     Text(stringResource(R.string.common_cancel))
-                }
-            }
-        )
-    }
-
-    if (showRequestDeletionConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showRequestDeletionConfirmDialog = false },
-            shape = RoundedCornerShape(28.dp),
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(36.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = stringResource(R.string.settings_request_deletion_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center
-                )
-            },
-            text = {
-                Text(
-                    text = stringResource(R.string.settings_request_deletion_msg, currentUser?.email ?: stringResource(R.string.settings_account)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showRequestDeletionConfirmDialog = false
-                        authViewModel.requestAccountDeletionGracePeriod { success, message, scheduledAt ->
-                            if (success) {
-                                val scheduledDate = if (scheduledAt != null) {
-                                    SimpleDateFormat("MMMM d, yyyy 'at' HH:mm", Locale.getDefault()).format(Date(scheduledAt))
-                                } else "in 7 days"
-                                infoDialogTitle = "Deletion Request Submitted"
-                                infoDialogMessage = "Your account is scheduled for permanent deletion on $scheduledDate.\n\nYou have been signed out. To cancel this request and restore your account, simply sign in again within 7 days."
-                            } else {
-                                errorDialogMsg = "Request Failed"
-                                errorDialogGuidance = message
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.height(44.dp).testTag("btn_confirm_request_account_deletion")
-                ) {
-                    Text(stringResource(R.string.settings_request_deletion), fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { showRequestDeletionConfirmDialog = false },
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-                    modifier = Modifier.height(44.dp)
-                ) {
-                    Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Medium)
                 }
             }
         )

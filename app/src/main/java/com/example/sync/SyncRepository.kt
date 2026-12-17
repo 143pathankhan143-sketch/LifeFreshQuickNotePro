@@ -35,6 +35,13 @@ class SyncRepository(
 ) {
     private val syncMutex = Mutex()
 
+    private fun isOwnerActive(expectedUid: String): Boolean {
+        val current = currentUserProvider()
+        if (current == null || current.isAnonymous || current.uid != expectedUid) return false
+        val firebaseUid = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid } catch (_: Exception) { null }
+        return firebaseUid == null || firebaseUid == expectedUid
+    }
+
     suspend fun sync(trigger: SyncTrigger, targetUid: String? = null): SyncRunResult {
         if (!syncMutex.tryLock()) {
             return SyncRunResult.Partial(
@@ -43,19 +50,16 @@ class SyncRepository(
             )
         }
 
+        var errorOwner: String? = targetUid
         try {
             val user = currentUserProvider()
             val expectedUid = targetUid?.takeIf { it.isNotBlank() } ?: user?.uid ?: ""
-            if (expectedUid.isBlank() || user?.isAnonymous == true) {
+            errorOwner = expectedUid.takeIf { it.isNotBlank() }
+            if (expectedUid.isBlank() || user == null || user.isAnonymous || user.uid != expectedUid) {
                 return SyncRunResult.AuthRequired("Authenticated non-anonymous user required")
             }
 
-            val activeFirebaseUid = try {
-                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: user?.uid
-            } catch (_: Exception) {
-                user?.uid
-            }
-            if (activeFirebaseUid != expectedUid) {
+            if (!isOwnerActive(expectedUid)) {
                 return SyncRunResult.AuthRequired("User authentication state changed during sync execution")
             }
 
@@ -64,9 +68,14 @@ class SyncRepository(
             }
 
             val now = clock()
-            syncPreferences.setLastSyncAttemptAt(now)
+            syncPreferences.setLastSyncAttemptAt(now, expectedUid)
             val scopeId = "leads:$expectedUid"
             val deviceId = deviceIdProvider()
+
+            // Drafts from older builds may already be queued. Preserve the records and quarantine
+            // only their own pending mutations; do not remove valid mutations for other leads.
+            syncDao.quarantinePendingForLocalDrafts(expectedUid, now)
+            metadataDao.markLocalDrafts(expectedUid)
 
             // Step 1: Recover stale IN_FLIGHT mutations
             syncDao.resetInFlightMutations(expectedUid, now)
@@ -82,6 +91,12 @@ class SyncRepository(
 
                 for (mutation in batch) {
                     val meta = metadataDao.getByLeadId(mutation.entityId, expectedUid)
+                    val currentLead = leadDao.getLeadById(mutation.entityId, expectedUid)
+                    if (currentLead?.isDraft == true) {
+                        syncDao.quarantinePendingForDraft(expectedUid, mutation.entityId, now)
+                        metadataDao.markLocalDrafts(expectedUid)
+                        continue
+                    }
                     // Check if stale mutation
                     if (meta != null && mutation.localVersion < meta.localVersion) {
                         localStore.acknowledgeMutation(
@@ -158,16 +173,20 @@ class SyncRepository(
                     }
                 }
 
-                if (remoteMutations.isNotEmpty()) {
-                    val currentFirebaseUid = try {
-                        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: expectedUid
-                    } catch (_: Exception) {
-                        expectedUid
-                    }
-                    if (currentFirebaseUid != expectedUid) {
+                // Recheck immediately before network I/O; a lead may have become local-only while the batch was assembled.
+                val eligibleRemoteMutations = remoteMutations.filterNot { mutation ->
+                    val lead = leadDao.getLeadById(mutation.entityId, expectedUid)
+                    if (lead?.isDraft == true) {
+                        syncDao.quarantinePendingForDraft(expectedUid, mutation.entityId, now)
+                        metadataDao.markLocalDrafts(expectedUid)
+                        true
+                    } else false
+                }
+                if (eligibleRemoteMutations.isNotEmpty()) {
+                    if (!isOwnerActive(expectedUid)) {
                         return SyncRunResult.AuthRequired("User state changed before remote push execution")
                     }
-                    val pushResult = remoteDataSource.push(expectedUid, remoteMutations)
+                    val pushResult = remoteDataSource.push(expectedUid, eligibleRemoteMutations)
                     for (item in pushResult.itemResults) {
                         when (item.status) {
                             PushItemStatus.ACKNOWLEDGED -> {
@@ -214,7 +233,36 @@ class SyncRepository(
                                     nowUtc = now
                                 )
                             }
-                            PushItemStatus.PERMANENT_FAILURE,
+                            PushItemStatus.BLOCKED_REMOTE_DRAFT -> {
+                                localStore.quarantineMutation(
+                                    ownerUid = expectedUid,
+                                    mutationId = item.mutationId,
+                                    errorClass = "REMOTE_DRAFT",
+                                    errorMessage = "Legacy cloud draft preserved; owner review required before replacing it.",
+                                    nowUtc = now
+                                )
+                                quarantinedCount++
+                            }
+                            PushItemStatus.AUTH_REQUIRED -> {
+                                localStore.failMutation(
+                                    ownerUid = expectedUid,
+                                    mutationId = item.mutationId,
+                                    errorClass = "AUTH",
+                                    errorMessage = "Authentication or permission denied; retry after access is restored",
+                                    nextAttemptAtUtc = now + 60_000L,
+                                    nowUtc = now
+                                )
+                            }
+                            PushItemStatus.PERMANENT_FAILURE -> {
+                                localStore.quarantineMutation(
+                                    ownerUid = expectedUid,
+                                    mutationId = item.mutationId,
+                                    errorClass = "MALFORMED_DATA",
+                                    errorMessage = item.errorMessage ?: "Permanent push error",
+                                    nowUtc = now
+                                )
+                                quarantinedCount++
+                            }
                             PushItemStatus.MALFORMED_LOCAL_MUTATION -> {
                                 localStore.quarantineMutation(
                                     ownerUid = expectedUid,
@@ -239,12 +287,7 @@ class SyncRepository(
             var cursor: String? = checkpoint?.remoteCursor
 
             while (true) {
-                val currentPullFirebaseUid = try {
-                    com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: expectedUid
-                } catch (_: Exception) {
-                    expectedUid
-                }
-                if (currentPullFirebaseUid != expectedUid) {
+                if (!isOwnerActive(expectedUid)) {
                     return SyncRunResult.AuthRequired("User state changed before remote pull page processing")
                 }
                 val page = remoteDataSource.pull(expectedUid, cursor, pageSize = 100)
@@ -258,6 +301,30 @@ class SyncRepository(
                 val allExistingLeads = leadDao.getAllLeadsList(expectedUid)
 
                 for (record in pageRecords) {
+                    // Legacy remote drafts stay in the cloud for owner review; never convert to a normal lead.
+                    if (record.isDraft) continue
+                    if (record.id.isBlank()) {
+                        quarantinedCount++
+                        conflictsToSave.add(
+                            SyncConflictEntity(
+                                conflictId = UUID.randomUUID().toString(),
+                                ownerUid = expectedUid,
+                                entityType = "LEAD",
+                                entityId = record.id.ifBlank { "unknown_${UUID.randomUUID()}" },
+                                localPayload = "{}",
+                                remotePayload = RemoteLeadMapper.toConflictJson(record),
+                                winner = "LOCAL",
+                                reason = "Malformed remote record",
+                                detectedAtUtc = now
+                            )
+                        )
+                        continue
+                    }
+
+                    val localLead = leadDao.getLeadById(record.id, expectedUid)
+                    // Local drafts win over remote records/tombstones and never enter conflict payloads.
+                    if (localLead?.isDraft == true) continue
+
                     if (record.schemaVersion > 1) {
                         quarantinedCount++
                         conflictsToSave.add(
@@ -276,29 +343,23 @@ class SyncRepository(
                         continue
                     }
 
-                    if (record.id.isBlank() || (!record.deleted && record.name.isBlank())) {
+                    val normRemote = if (record.deleted) null else RemoteLeadMapper.normalizedMobile(record.mobile)
+                    if (!record.deleted && (record.name.isBlank() || normRemote == null)) {
                         quarantinedCount++
                         conflictsToSave.add(
                             SyncConflictEntity(
-                                conflictId = UUID.randomUUID().toString(),
-                                ownerUid = expectedUid,
-                                entityType = "LEAD",
-                                entityId = record.id.ifBlank { "unknown_${UUID.randomUUID()}" },
-                                localPayload = "{}",
-                                remotePayload = RemoteLeadMapper.toConflictJson(record),
-                                winner = "LOCAL",
-                                reason = "Malformed remote record",
-                                detectedAtUtc = now
+                                conflictId = UUID.randomUUID().toString(), ownerUid = expectedUid, entityType = "LEAD", entityId = record.id,
+                                localPayload = "{}", remotePayload = RemoteLeadMapper.toConflictJson(record), winner = "LOCAL",
+                                reason = "Malformed remote record", detectedAtUtc = now
                             )
                         )
                         continue
                     }
 
-                    // Duplicate mobile check
-                    if (!record.deleted && record.mobile.isNotBlank()) {
-                        val normRemote = record.mobile.replace(Regex("[^0-9+]"), "")
+                    // Duplicate mobile check (local drafts never enter conflicts).
+                    if (normRemote != null) {
                         val matchingLocal = allExistingLeads.firstOrNull {
-                            it.id != record.id && it.mobile.replace(Regex("[^0-9+]"), "") == normRemote
+                            !it.isDraft && it.id != record.id && com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) == normRemote
                         }
                         if (matchingLocal != null) {
                             pullConflictsCount++
@@ -319,7 +380,6 @@ class SyncRepository(
                         }
                     }
 
-                    val localLead = leadDao.getLeadById(record.id, expectedUid)
                     val localMeta = metadataDao.getByLeadId(record.id, expectedUid)
                     val pendingMutations = syncDao.getPendingMutationsForEntity(expectedUid, "LEAD", record.id)
                     val hasLocalPending = pendingMutations.isNotEmpty() || (localMeta != null && localMeta.syncState == "PENDING")
@@ -484,11 +544,16 @@ class SyncRepository(
             }
 
             // Step 4: Clear checkpoint cursor after full scan completes
+            if (!isOwnerActive(expectedUid)) return SyncRunResult.AuthRequired("User state changed before sync completion")
             syncDao.commitCheckpointCursor(scopeId, null, now, now)
-            syncPreferences.setLastSuccessfulSyncAt(now)
-            syncPreferences.clearLastSyncError()
-
             val pendingRemaining = syncDao.getPendingCount(expectedUid)
+            if (pendingRemaining == 0 && quarantinedCount == 0) {
+                syncPreferences.setLastSuccessfulSyncAt(now, expectedUid)
+                syncPreferences.clearLastSyncError(expectedUid)
+            } else {
+                syncPreferences.setLastSyncError("Some changes still need attention or retry.", expectedUid)
+            }
+
             val summary = SyncRunSummary(
                 pushed = pushedCount,
                 pulled = pulledCount,
@@ -498,14 +563,16 @@ class SyncRepository(
                 pendingRemaining = pendingRemaining
             )
 
-            return if (quarantinedCount > 0) {
-                SyncRunResult.Partial(summary, "Completed with $quarantinedCount quarantined item(s)")
-            } else {
-                SyncRunResult.Success(summary)
+            return when {
+                quarantinedCount > 0 -> SyncRunResult.Partial(summary, "Completed with $quarantinedCount quarantined item(s)")
+                pendingRemaining > 0 -> SyncRunResult.Partial(summary, "Some changes are still pending; retry synchronization.")
+                else -> SyncRunResult.Success(summary)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            val msg = e.localizedMessage ?: "Sync error occurred"
-            syncPreferences.setLastSyncError(msg)
+            val msg = "Sync could not complete. Check your connection and try again."
+            syncPreferences.setLastSyncError(msg, errorOwner ?: "")
             return SyncRunResult.RetryableFailure(SyncErrorClass.NETWORK, msg)
         } finally {
             syncMutex.unlock()

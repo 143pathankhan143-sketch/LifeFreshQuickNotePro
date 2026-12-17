@@ -21,7 +21,7 @@ object AlarmSynthesizer {
             "high" -> 0.90f
             else -> 0.45f // medium
         }
-        android.util.Log.d(TAG, "getVolumeFactor: level $volumeLevel -> volume factor $factor")
+        com.example.util.SafeDiagnostics.d(TAG, "getVolumeFactor: level $volumeLevel -> volume factor $factor")
         return factor
     }
 
@@ -29,7 +29,7 @@ object AlarmSynthesizer {
      * Synthesizes and plays an alarm tone in a background loop or single shot.
      */
     fun playAlarmSound(soundName: String, volumeLevel: String, loop: Boolean) {
-        android.util.Log.d(TAG, "playAlarmSound called: soundName=$soundName, volumeLevel=$volumeLevel, loop=$loop")
+        com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound called: soundName=$soundName, volumeLevel=$volumeLevel, loop=$loop")
         stopAlarmSound()
         val volume = getVolumeFactor(volumeLevel)
 
@@ -37,11 +37,11 @@ object AlarmSynthesizer {
             val sampleRate = 44100
             val soundBuffer = generateSoundBuffer(soundName, sampleRate)
             if (soundBuffer.isEmpty()) {
-                android.util.Log.e(TAG, "playAlarmSound: Generated sound buffer is empty!")
+                com.example.util.SafeDiagnostics.e(TAG, "playAlarmSound: Generated sound buffer is empty!")
                 return@launch
             }
 
-            android.util.Log.d(TAG, "playAlarmSound: Generated sound buffer of size ${soundBuffer.size} shorts.")
+            com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound: Generated sound buffer of size ${soundBuffer.size} shorts.")
 
             val minBufferSize = AudioTrack.getMinBufferSize(
                 sampleRate,
@@ -49,7 +49,7 @@ object AlarmSynthesizer {
                 AudioFormat.ENCODING_PCM_16BIT
             )
             val bufferSize = minBufferSize.coerceAtLeast(soundBuffer.size * 2)
-            android.util.Log.d(TAG, "playAlarmSound: minBufferSize=$minBufferSize, chosen bufferSize=$bufferSize")
+            com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound: minBufferSize=$minBufferSize, chosen bufferSize=$bufferSize")
 
             // Create AudioTrack in stream mode with media usage as standard for absolute compatibility on all Android OS versions
             val audioTrack = try {
@@ -83,12 +83,12 @@ object AlarmSynthesizer {
                     )
                 }
             } catch (e: Exception) {
-                android.util.Log.e(TAG, "playAlarmSound: Failed to initialize AudioTrack", e)
+                com.example.util.SafeDiagnostics.e(TAG, "playAlarmSound: Failed to initialize AudioTrack", e)
                 return@launch
             }
 
             activeAudioTrack = audioTrack
-            android.util.Log.d(TAG, "playAlarmSound: AudioTrack initialized successfully. state=${audioTrack.state}")
+            com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound: AudioTrack initialized successfully. state=${audioTrack.state}")
 
             // Apply Volume
             try {
@@ -98,36 +98,36 @@ object AlarmSynthesizer {
                     @Suppress("DEPRECATION")
                     audioTrack.setStereoVolume(volume, volume)
                 }
-                android.util.Log.d(TAG, "playAlarmSound: Volume level $volume applied to AudioTrack.")
+                com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound: Volume level $volume applied to AudioTrack.")
             } catch (e: Exception) {
-                android.util.Log.e(TAG, "playAlarmSound: Failed to set volume on AudioTrack", e)
+                com.example.util.SafeDiagnostics.e(TAG, "playAlarmSound: Failed to set volume on AudioTrack", e)
             }
 
             try {
                 audioTrack.play()
-                android.util.Log.d(TAG, "playAlarmSound: Called audioTrack.play(), now starting PCM streaming loop.")
+                com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound: Called audioTrack.play(), now starting PCM streaming loop.")
 
                 do {
-                    android.util.Log.v(TAG, "playAlarmSound: Streaming a new chunk iteration...")
+                    com.example.util.SafeDiagnostics.v(TAG, "playAlarmSound: Streaming a new chunk iteration...")
                     var written = 0
                     while (written < soundBuffer.size && isActive) {
                         val count = audioTrack.write(soundBuffer, written, soundBuffer.size - written)
                         if (count <= 0) {
-                            android.util.Log.w(TAG, "playAlarmSound: write returned $count. Yielding.")
+                            com.example.util.SafeDiagnostics.w(TAG, "playAlarmSound: write returned $count. Yielding.")
                             delay(15)
                             break
                         }
                         written += count
                     }
                     if (!loop) {
-                        android.util.Log.d(TAG, "playAlarmSound: Single playback finished.")
+                        com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound: Single playback finished.")
                         break
                     }
                 } while (isActive)
             } catch (e: Exception) {
-                android.util.Log.e(TAG, "playAlarmSound: Error during audio playback loop", e)
+                com.example.util.SafeDiagnostics.e(TAG, "playAlarmSound: Error during audio playback loop", e)
             } finally {
-                android.util.Log.d(TAG, "playAlarmSound: Releasing AudioTrack Resources in finally block.")
+                com.example.util.SafeDiagnostics.d(TAG, "playAlarmSound: Releasing AudioTrack Resources in finally block.")
                 try {
                     audioTrack.stop()
                     audioTrack.release()
@@ -145,17 +145,17 @@ object AlarmSynthesizer {
      * Instantly stops any active synthesizer audio output.
      */
     fun stopAlarmSound() {
-        android.util.Log.d(TAG, "stopAlarmSound invoked.")
+        com.example.util.SafeDiagnostics.d(TAG, "stopAlarmSound invoked.")
         activeJob?.cancel()
         activeJob = null
         try {
             activeAudioTrack?.let {
-                android.util.Log.d(TAG, "stopAlarmSound: stopping dynamic track.")
+                com.example.util.SafeDiagnostics.d(TAG, "stopAlarmSound: stopping dynamic track.")
                 it.stop()
                 it.release()
             }
         } catch (e: Exception) {
-            android.util.Log.w(TAG, "stopAlarmSound exception occurred: ${e.message}")
+            com.example.util.SafeDiagnostics.w(TAG, "stopAlarmSound exception occurred")
         }
         activeAudioTrack = null
     }

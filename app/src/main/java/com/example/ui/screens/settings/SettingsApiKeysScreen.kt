@@ -418,7 +418,7 @@ fun SettingsApiKeysScreen(
                         result.fold(
                             onSuccess = { geminiStatus = context.getString(R.string.settings_key_valid); geminiStatusOk = true },
                             onFailure = { e ->
-                                geminiStatus = context.getString(R.string.settings_key_test_failed, e.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error))
+                                geminiStatus = context.getString(R.string.settings_key_test_failed, context.getString(R.string.common_unknown_error))
                                 geminiStatusOk = false
                             }
                         )
@@ -468,7 +468,7 @@ fun SettingsApiKeysScreen(
                         result.fold(
                             onSuccess = { groqStatus = context.getString(R.string.settings_key_valid); groqStatusOk = true },
                             onFailure = { e ->
-                                groqStatus = context.getString(R.string.settings_key_test_failed, e.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error))
+                                groqStatus = context.getString(R.string.settings_key_test_failed, context.getString(R.string.common_unknown_error))
                                 groqStatusOk = false
                             }
                         )
@@ -518,7 +518,7 @@ fun SettingsApiKeysScreen(
                         result.fold(
                             onSuccess = { openRouterStatus = mapKeyStatus(it); openRouterStatusOk = true },
                             onFailure = { e ->
-                                openRouterStatus = context.getString(R.string.settings_key_test_failed, e.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error))
+                                openRouterStatus = context.getString(R.string.settings_key_test_failed, context.getString(R.string.common_unknown_error))
                                 openRouterStatusOk = false
                             }
                         )
@@ -568,7 +568,7 @@ fun SettingsApiKeysScreen(
                         result.fold(
                             onSuccess = { tavilyStatus = mapKeyStatus(it); tavilyStatusOk = true },
                             onFailure = { e ->
-                                tavilyStatus = context.getString(R.string.settings_key_test_failed, e.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error))
+                                tavilyStatus = context.getString(R.string.settings_key_test_failed, context.getString(R.string.common_unknown_error))
                                 tavilyStatusOk = false
                             }
                         )

@@ -1,6 +1,6 @@
 package com.example.ai.chat.provider
 
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.model.ChatMessage
 import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.delay
@@ -145,14 +145,10 @@ class AIProviderRouter(
                 append("The AI service is busy right now (rate limit or slow response).")
                 if (passesDone > 1) append(" I retried automatically.")
                 append(" Please wait a minute and try again.")
-                // A short reason helps the user report a real problem instead
-                // of guessing (the raw provider text is trimmed).
-                val detail = lastFailure.errorMessage.trim().take(90)
-                if (detail.isNotEmpty()) append(" [$detail]")
             }
 
             else ->
-                "I'm sorry, I couldn't reach the AI service right now. Last error: ${lastFailure.errorMessage.take(120)}"
+                "I'm sorry, I couldn't reach the AI service right now. Please try again."
         }
 
         return AIProviderResult.Failure(

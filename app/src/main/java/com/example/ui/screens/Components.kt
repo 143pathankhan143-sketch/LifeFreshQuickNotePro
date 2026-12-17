@@ -547,7 +547,7 @@ fun VoiceNoteRecorderDialog(
                 currentRecorder?.reset()
                 currentRecorder?.release()
             } catch (e: Exception) {
-                android.util.Log.w("VoiceNoteRecorder", "Error releasing MediaRecorder on dispose", e)
+                com.example.util.SafeDiagnostics.w("VoiceNoteRecorder", "Error releasing MediaRecorder on dispose", e)
             } finally {
                 currentRecorder = null
                 isRecording = false
@@ -571,13 +571,13 @@ fun VoiceNoteRecorderDialog(
                 try {
                     currentRecorder?.stop()
                 } catch (e: Exception) {
-                    android.util.Log.w("VoiceNoteRecorder", "Error stopping MediaRecorder", e)
+                    com.example.util.SafeDiagnostics.w("VoiceNoteRecorder", "Error stopping MediaRecorder", e)
                 }
                 try {
                     currentRecorder?.reset()
                     currentRecorder?.release()
                 } catch (e: Exception) {
-                    android.util.Log.w("VoiceNoteRecorder", "Error releasing MediaRecorder", e)
+                    com.example.util.SafeDiagnostics.w("VoiceNoteRecorder", "Error releasing MediaRecorder", e)
                 }
                 currentRecorder = null
                 isRecording = false
@@ -637,13 +637,13 @@ fun VoiceNoteRecorderDialog(
                         try {
                             currentRecorder?.stop()
                         } catch (e: Exception) {
-                            android.util.Log.w("VoiceNoteRecorder", "Error stopping MediaRecorder", e)
+                            com.example.util.SafeDiagnostics.w("VoiceNoteRecorder", "Error stopping MediaRecorder", e)
                         }
                         try {
                             currentRecorder?.reset()
                             currentRecorder?.release()
                         } catch (e: Exception) {
-                            android.util.Log.w("VoiceNoteRecorder", "Error releasing MediaRecorder", e)
+                            com.example.util.SafeDiagnostics.w("VoiceNoteRecorder", "Error releasing MediaRecorder", e)
                         }
                         currentRecorder = null
                         isRecording = false
@@ -703,10 +703,10 @@ fun VoiceNoteRecorderDialog(
                             currentOutputFile = audioFile
                             isRecording = true
                         } catch (e: Exception) {
-                            android.util.Log.e("VoiceNoteRecorder", "Failed to start MediaRecorder", e)
+                            com.example.util.SafeDiagnostics.e("VoiceNoteRecorder", "Failed to start MediaRecorder", e)
                             Toast.makeText(
                                 context,
-                                "Failed to initialize recorder: ${e.message}",
+                                "Failed to initialize recorder. Please try again.",
                                 Toast.LENGTH_SHORT
                             ).show()
                             try {

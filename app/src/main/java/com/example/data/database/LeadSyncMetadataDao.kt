@@ -18,13 +18,13 @@ interface LeadSyncMetadataDao {
     @Query("SELECT * FROM lead_sync_metadata WHERE leadId = :leadId AND ownerUid = :ownerUid LIMIT 1")
     fun observeByLeadId(leadId: String, ownerUid: String): Flow<LeadSyncMetadataEntity?>
 
-    @Query("SELECT * FROM lead_sync_metadata WHERE ownerUid = :ownerUid AND (syncState = 'PENDING' OR (syncState = 'FAILED' AND retryCount < 5) OR (deleted = 1 AND syncState != 'SYNCED'))")
+    @Query("SELECT * FROM lead_sync_metadata WHERE ownerUid = :ownerUid AND (syncState = 'PENDING' OR (syncState = 'FAILED' AND retryCount < 5) OR (deleted = 1 AND syncState NOT IN ('SYNCED', 'LOCAL_ONLY')))")
     suspend fun getPendingSyncItems(ownerUid: String): List<LeadSyncMetadataEntity>
 
     @Query("SELECT * FROM lead_sync_metadata WHERE ownerUid = :ownerUid AND syncState = 'FAILED'")
     suspend fun getFailedSyncItems(ownerUid: String): List<LeadSyncMetadataEntity>
 
-    @Query("SELECT * FROM lead_sync_metadata WHERE ownerUid = :ownerUid AND deleted = 1 AND syncState != 'SYNCED'")
+    @Query("SELECT * FROM lead_sync_metadata WHERE ownerUid = :ownerUid AND deleted = 1 AND syncState NOT IN ('SYNCED', 'LOCAL_ONLY')")
     suspend fun getDeletedPendingItems(ownerUid: String): List<LeadSyncMetadataEntity>
 
     @Query("UPDATE lead_sync_metadata SET syncState = 'PENDING', localUpdatedAt = :updatedAt WHERE leadId = :leadId AND ownerUid = :ownerUid")
@@ -53,6 +53,11 @@ interface LeadSyncMetadataDao {
 
     @Query("DELETE FROM lead_sync_metadata WHERE leadId = :leadId AND ownerUid = :ownerUid")
     suspend fun deleteMetadata(leadId: String, ownerUid: String)
+
+    @Query("""UPDATE lead_sync_metadata SET syncState = 'LOCAL_ONLY', deleted = 0, deletedAt = NULL, lastError = NULL, retryCount = 0
+        WHERE ownerUid = :ownerUid AND EXISTS (SELECT 1 FROM leads WHERE leads.ownerUid = lead_sync_metadata.ownerUid
+        AND leads.id = lead_sync_metadata.leadId AND leads.isDraft = 1)""")
+    suspend fun markLocalDrafts(ownerUid: String)
 
     @Query("DELETE FROM lead_sync_metadata WHERE ownerUid = :ownerUid")
     suspend fun clearMetadataForUser(ownerUid: String)

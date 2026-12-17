@@ -14,7 +14,7 @@ object RemoteLeadMapper {
         deviceId: String,
         schemaVersion: Int = 1
     ): Map<String, Any?> {
-        val now = System.currentTimeMillis()
+        require(!lead.isDraft) { "Device-only drafts cannot be mapped to cloud payloads" }
         val updatedAt = metadata?.localUpdatedAt ?: lead.timestamp
         val serverVersion = metadata?.serverVersion ?: 0L
 
@@ -99,8 +99,7 @@ object RemoteLeadMapper {
         val id = parseString(data["id"], docId)
         val name = parseString(data["name"], "")
         val mobile = parseString(data["mobile"], "")
-        val rawDiseases = parseString(data["diseases"], "[]")
-        val diseases = parseDiseasesJson(rawDiseases)
+        val diseases = parseDiseasesJson(data["diseases"])
         val otherDisease = parseString(data["otherDisease"], "")
         val relation = parseString(data["relation"], "")
         val otherRelation = parseString(data["otherRelation"], "")
@@ -122,6 +121,7 @@ object RemoteLeadMapper {
         val reminderUpdatedAt = parseLong(data["reminderUpdatedAt"], 0L)
         val updatedAt = parseLong(data["updatedAt"], timestamp)
         val deleted = parseBoolean(data["deleted"], false)
+        val isDraft = parseBoolean(data["isDraft"], false) || parseBoolean(data["draft"], false)
         val deletedAt = parseNullableLong(data["deletedAt"])
         val schemaVersion = parseInt(data["schemaVersion"], 0)
         val deviceId = parseString(data["deviceId"], "")
@@ -147,6 +147,7 @@ object RemoteLeadMapper {
             timestamp = timestamp,
             notesUpdatedAt = notesUpdatedAt,
             reminderUpdatedAt = reminderUpdatedAt,
+            isDraft = isDraft,
             updatedAt = updatedAt,
             deleted = deleted,
             deletedAt = deletedAt,
@@ -156,11 +157,41 @@ object RemoteLeadMapper {
         )
     }
 
+    fun ownerMatches(data: Map<String, Any?>?, expectedUid: String): Boolean {
+        if (expectedUid.isBlank()) return false
+        val value = data?.get("ownerUid") ?: return true
+        if (value !is String) return false
+        return value.isBlank() || value.trim() == expectedUid
+    }
+
+    fun restorableRecord(docId: String, data: Map<String, Any?>?, ownerUid: String? = null): RemoteLeadRecord? {
+        if (ownerUid != null && !ownerMatches(data, ownerUid)) return null
+        val record = mapToRemoteLeadRecord(docId, data)
+        if (!com.example.sync.DraftSyncPolicy.canRestoreRemote(record.isDraft, record.deleted) || record.schemaVersion > 1 || record.id.isBlank() || record.id != docId || record.name.isBlank()) return null
+        val mobile = normalizedMobile(record.mobile) ?: return null
+        return record.copy(mobile = mobile)
+    }
+
+    fun normalizedMobile(value: String): String? {
+        val raw = value.trim()
+        if (raw.any { !it.isDigit() && it !in setOf(' ', '+', '-', '(', ')') }) return null
+        val normalized = com.example.leads.domain.LeadValidator.normalizeMobile(raw)
+        return normalized.takeIf { it.length in 10..15 }
+    }
+
+    fun restorableLead(docId: String, data: Map<String, Any?>?, ownerUid: String): LeadEntity? {
+        if (ownerUid.isBlank()) return null
+        val record = restorableRecord(docId, data, ownerUid) ?: return null
+        return remoteRecordToLeadEntity(record, ownerUid)
+    }
+
     fun remoteRecordToLeadEntity(record: RemoteLeadRecord, ownerUid: String = ""): LeadEntity {
+        require(!record.isDraft && !record.deleted) { "Drafts and tombstones cannot be restored as leads" }
+        require(ownerUid.isNotBlank()) { "Remote restore requires an owner" }
         return LeadEntity(
             id = record.id,
             name = record.name,
-            mobile = record.mobile,
+            mobile = com.example.leads.domain.LeadValidator.normalizeMobile(record.mobile),
             diseases = record.diseases,
             otherDisease = record.otherDisease,
             relation = record.relation,
@@ -195,6 +226,8 @@ object RemoteLeadMapper {
         json.put("reminderTime", record.reminderTime)
         json.put("reminderNote", record.reminderNote)
         json.put("reminderStatus", record.reminderStatus)
+        json.put("reminderRepeat", record.reminderRepeat)
+        json.put("isDraft", record.isDraft)
         json.put("notes", record.notes)
         json.put("archived", record.archived)
         json.put("lastCall", record.lastCall ?: JSONObject.NULL)
@@ -224,6 +257,8 @@ object RemoteLeadMapper {
         json.put("reminderTime", lead.reminderTime)
         json.put("reminderNote", lead.reminderNote)
         json.put("reminderStatus", lead.reminderStatus)
+        json.put("reminderRepeat", lead.reminderRepeat)
+        json.put("isDraft", lead.isDraft)
         json.put("notes", lead.notes)
         json.put("archived", lead.archived)
         json.put("lastCall", lead.lastCall ?: JSONObject.NULL)
@@ -259,7 +294,7 @@ object RemoteLeadMapper {
             null -> default
             is Boolean -> value
             is Number -> value.toInt() != 0
-            is String -> value.lowercase() == "true" || value == "1"
+            is String -> value.trim().lowercase(java.util.Locale.ROOT) == "true" || value.trim() == "1"
             else -> default
         }
     }
@@ -305,13 +340,15 @@ object RemoteLeadMapper {
         return parseLong(value, -1L).takeIf { it >= 0L }
     }
 
-    private fun parseDiseasesJson(raw: String): String {
-        if (raw.isBlank()) return "[]"
-        return try {
-            JSONArray(raw)
-            raw
-        } catch (e: Exception) {
-            "[]"
+    private fun parseDiseasesJson(raw: Any?): String = when (raw) {
+        is List<*> -> JSONArray(raw.filterIsInstance<String>()).toString()
+        is JSONArray -> raw.toString()
+        is String -> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) "[]" else if (trimmed.startsWith("[")) {
+                try { JSONArray(trimmed).toString() } catch (_: Exception) { "[]" }
+            } else JSONArray().put(trimmed).toString()
         }
+        else -> "[]"
     }
 }

@@ -1,6 +1,6 @@
 package com.example.ai.chat.provider
 
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.config.AIConfig
 import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.model.ChatMessage
@@ -151,7 +151,7 @@ class GroqProvider(
                             Log.w(
                                 TAG,
                                 "Groq model $model returned HTTP $code (${AIFailurePolicy.busyLabel(kind)}; " +
-                                    "retry-after=${retryAfter ?: "-"}) ${parsedError ?: ""}"
+                                    "retry-after=${retryAfter ?: "-"}) provider error"
                             )
 
                             // Invalid key / account problem: retrying other models
@@ -159,7 +159,7 @@ class GroqProvider(
                             if (kind == AIErrorKind.AUTH) {
                                 return@withContext AIProviderResult.Failure(
                                     providerName = name,
-                                    errorMessage = "Groq API Key Invalid: ${parsedError ?: "HTTP $code"}",
+                                    errorMessage = "Groq API Key Invalid: HTTP $code",
                                     isRetryable = false,
                                     isRateLimitOrTimeout = false
                                 )
@@ -170,7 +170,7 @@ class GroqProvider(
                                 providerName = name,
                                 errorMessage = when (kind) {
                                     AIErrorKind.RATE_LIMIT ->
-                                        "Groq rate limit reached on $model: ${parsedError ?: "please try again later"}"
+                                        "Groq rate limit reached on $model. Please try again later."
                                     AIErrorKind.SERVICE_BUSY ->
                                         "Groq is busy (HTTP $code) on $model."
                                     else ->

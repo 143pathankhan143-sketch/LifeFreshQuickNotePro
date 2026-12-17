@@ -13,12 +13,12 @@ import com.example.data.ActiveAccountStore
 import com.example.account.AccountDeletionCoordinator
 import com.example.account.AccountDeletionCredential
 import com.example.account.AccountDeletionResult
+import com.example.account.AccountDeletionStage
+import com.example.account.AccountDeletionMessage
 import com.example.account.FirebaseAccountDeletionGateway
 import com.example.account.RoomAccountDeletionLocalStore
 import com.google.android.gms.tasks.Tasks
-import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,7 +38,8 @@ sealed interface AccountDeletionUiState {
     data class Error(
         val message: String,
         val cloudDataDeleted: Boolean,
-        val localDataDeleted: Boolean
+        val localDataDeleted: Boolean,
+        val stage: AccountDeletionStage? = null
     ) : AccountDeletionUiState
 }
 
@@ -66,14 +67,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val accountDeletionCoordinator by lazy {
         AccountDeletionCoordinator(
             gateway = FirebaseAccountDeletionGateway(auth = auth),
-            localStore = RoomAccountDeletionLocalStore(getApplication())
+            localStore = RoomAccountDeletionLocalStore(getApplication()),
+            messageProvider = ::deletionMessage
         )
     }
-
-    private val deletionPrefs = application.getSharedPreferences(
-        "lifefresh_account_deletion_prefs",
-        android.content.Context.MODE_PRIVATE
-    )
 
     private val _deletionNotice = MutableStateFlow<String?>(null)
     val deletionNotice: StateFlow<String?> = _deletionNotice.asStateFlow()
@@ -135,6 +132,27 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         guestTransitionPrefs.edit().remove("pending_guest_owner_uid").apply()
     }
 
+    private fun deletionMessage(message: AccountDeletionMessage): String = getApplication<Application>().getString(when (message) {
+        AccountDeletionMessage.NO_ACCOUNT -> com.example.R.string.deletion_no_account
+        AccountDeletionMessage.GUEST -> com.example.R.string.deletion_guest
+        AccountDeletionMessage.INVALID_OWNER -> com.example.R.string.deletion_invalid_owner
+        AccountDeletionMessage.WORKSPACE_CHANGED -> com.example.R.string.deletion_workspace_changed
+        AccountDeletionMessage.PASSWORD_PROVIDER -> com.example.R.string.deletion_password_provider
+        AccountDeletionMessage.EMAIL_UNAVAILABLE -> com.example.R.string.deletion_email_unavailable
+        AccountDeletionMessage.PASSWORD_EMPTY -> com.example.R.string.deletion_password_empty
+        AccountDeletionMessage.GOOGLE_PROVIDER -> com.example.R.string.deletion_google_provider
+        AccountDeletionMessage.GOOGLE_TOKEN_EMPTY -> com.example.R.string.deletion_google_token_empty
+        AccountDeletionMessage.REAUTH_FAILED -> com.example.R.string.deletion_reauth_failed
+        AccountDeletionMessage.PREPARATION_FAILED -> com.example.R.string.deletion_preparation_failed
+        AccountDeletionMessage.REMOTE_FAILED -> com.example.R.string.deletion_remote_failed
+        AccountDeletionMessage.ACCOUNT_CHANGED -> com.example.R.string.deletion_account_changed
+        AccountDeletionMessage.ACCOUNT_CHANGED_AFTER_REMOTE -> com.example.R.string.deletion_account_changed_after_remote
+        AccountDeletionMessage.LOCAL_FAILED -> com.example.R.string.deletion_local_failed
+        AccountDeletionMessage.ACCOUNT_CHANGED_AFTER_LOCAL -> com.example.R.string.deletion_account_changed_after_local
+        AccountDeletionMessage.AUTH_FAILED -> com.example.R.string.deletion_auth_failed
+        AccountDeletionMessage.SESSION_FAILED -> com.example.R.string.deletion_session_failed
+    })
+
     fun deleteAccountWithPassword(password: String) {
         deleteAccount(AccountDeletionCredential.Password(password))
     }
@@ -161,7 +179,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     _accountDeletionState.value = AccountDeletionUiState.Error(
                         message = result.message,
                         cloudDataDeleted = result.cloudDataDeleted,
-                        localDataDeleted = result.localDataDeleted
+                        localDataDeleted = result.localDataDeleted,
+                        stage = result.stage
                     )
                 }
             }
@@ -179,7 +198,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 if (task.isSuccessful) {
                     _authState.value = AuthState.Success("Logged in successfully")
                 } else {
-                    val errorMsg = task.exception?.localizedMessage ?: "Login failed. Please try again."
+                    val errorMsg = "Login failed. Please try again."
                     _authState.value = AuthState.Error(errorMsg)
                 }
             }
@@ -204,7 +223,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                         _authState.value = AuthState.Success("Registered successfully!")
                     }
                 } else {
-                    val errorMsg = task.exception?.localizedMessage ?: "Registration failed. Please try again."
+                    val errorMsg = "Registration failed. Please try again."
                     _authState.value = AuthState.Error(errorMsg)
                 }
             }
@@ -221,7 +240,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 if (task.isSuccessful) {
                     _authState.value = AuthState.Success("Password reset instructions sent to $email")
                 } else {
-                    val errorMsg = task.exception?.localizedMessage ?: "Failed to send reset email."
+                    val errorMsg = "Failed to send reset email."
                     _authState.value = AuthState.Error(errorMsg)
                 }
             }
@@ -237,7 +256,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             if (task.isSuccessful) {
                 onComplete(true, "Password reset instructions sent to $email")
             } else {
-                onComplete(false, task.exception?.localizedMessage ?: "Failed to send reset email.")
+                onComplete(false, "Failed to send reset email.")
             }
         }
     }
@@ -249,7 +268,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 if (task.isSuccessful) {
                     _authState.value = AuthState.Success("Logged in as Guest")
                 } else {
-                    val errorMsg = task.exception?.localizedMessage ?: "Guest login failed."
+                    val errorMsg = "Guest login failed."
                     _authState.value = AuthState.Error(errorMsg)
                 }
             }
@@ -263,7 +282,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 if (task.isSuccessful) {
                     _authState.value = AuthState.Success("Logged in with Google")
                 } else {
-                    val errorMsg = task.exception?.localizedMessage ?: "Google Sign-In failed."
+                    val errorMsg = "Google Sign-In failed."
                     _authState.value = AuthState.Error(errorMsg)
                 }
             }
@@ -285,7 +304,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     onComplete(true, "Profile name updated successfully")
                 }
             } else {
-                val errorMsg = task.exception?.localizedMessage ?: "Failed to update profile name"
+                val errorMsg = "Failed to update profile name"
                 onComplete(false, errorMsg)
             }
         }
@@ -304,7 +323,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     onComplete(true, "Email updated successfully")
                 }
             } else {
-                val errorMsg = task.exception?.localizedMessage ?: "Failed to update email address"
+                val errorMsg = "Failed to update email address"
                 onComplete(false, errorMsg)
             }
         }
@@ -323,7 +342,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     onComplete(true, "Password updated successfully")
                 }
             } else {
-                val errorMsg = task.exception?.localizedMessage ?: "Failed to update password"
+                val errorMsg = "Failed to update password"
                 onComplete(false, errorMsg)
             }
         }
@@ -346,7 +365,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             if (!reauthTask.isSuccessful) {
                 onComplete(
                     false,
-                    reauthTask.exception?.localizedMessage ?: "Current password verification failed."
+                    "Current password verification failed."
                 )
                 return@addOnCompleteListener
             }
@@ -360,7 +379,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     onComplete(
                         false,
-                        updateTask.exception?.localizedMessage ?: "Failed to update password"
+                        "Failed to update password"
                     )
                 }
             }
@@ -396,99 +415,24 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         _authState.value = AuthState.Idle
     }
 
-    fun requestAccountDeletionGracePeriod(onComplete: (Boolean, String, Long?) -> Unit) {
-        val user = auth.currentUser
-        if (user == null || user.isAnonymous || user.uid.isBlank()) {
-            onComplete(false, "An authenticated account is required to request deletion.", null)
-            return
-        }
-        val uid = user.uid
-        val now = System.currentTimeMillis()
-        val scheduledAt = now + (7L * 24 * 60 * 60 * 1000L) // 7 days in milliseconds
-
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val db = FirebaseFirestore.getInstance()
-                val data = mapOf(
-                    "deletionRequestedAt" to now,
-                    "deletionScheduledAt" to scheduledAt,
-                    "deletionStatus" to "PENDING_DELETION"
-                )
-                Tasks.await(db.collection("users").document(uid).set(data, SetOptions.merge()))
-                Tasks.await(db.waitForPendingWrites())
-
-                deletionPrefs.edit()
-                    .putBoolean("deletion_pending_$uid", true)
-                    .putLong("deletion_scheduled_$uid", scheduledAt)
-                    .apply()
-
-                withContext(Dispatchers.Main) {
-                    performLogout(clearPendingGuestTransition = true)
-                    onComplete(true, "Account deletion request submitted. 7-day grace period started.", scheduledAt)
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    onComplete(false, "Failed to submit deletion request: ${e.localizedMessage}", null)
-                }
-            }
-        }
-    }
-
+    /** Legacy requests are read-only: older versions could record a fake grace window. */
     fun checkAndHandlePendingDeletion(user: FirebaseUser) {
         if (user.isAnonymous || user.uid.isBlank()) return
         val uid = user.uid
         val db = FirebaseFirestore.getInstance()
-
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val doc = Tasks.await(db.collection("users").document(uid).get(Source.SERVER))
-                if (doc.exists()) {
-                    val status = doc.getString("deletionStatus")
-                    val scheduledAt = doc.getLong("deletionScheduledAt") ?: 0L
-                    if (status == "PENDING_DELETION" && scheduledAt > 0L) {
-                        val now = System.currentTimeMillis()
-                        if (now < scheduledAt) {
-                            // Within 7 days -> Cancel deletion request and restore active status
-                            val updates = mapOf(
-                                "deletionRequestedAt" to FieldValue.delete(),
-                                "deletionScheduledAt" to FieldValue.delete(),
-                                "deletionStatus" to "ACTIVE"
-                            )
-                            Tasks.await(db.collection("users").document(uid).update(updates))
-                            deletionPrefs.edit()
-                                .remove("deletion_pending_$uid")
-                                .remove("deletion_scheduled_$uid")
-                                .apply()
-
-                            withContext(Dispatchers.Main) {
-                                _deletionNotice.value = "Welcome back! Your pending account deletion request has been cancelled, and your account and data remain intact."
-                            }
-                        } else {
-                            // 7 days expired -> Permanently delete old cloud data & wipe old local state
-                            val leadsCollection = db.collection("users").document(uid).collection("leads")
-                            while (true) {
-                                val snap = Tasks.await(leadsCollection.limit(400).get(Source.SERVER))
-                                if (snap.isEmpty) break
-                                val batch = db.batch()
-                                snap.documents.forEach { batch.delete(it.reference) }
-                                Tasks.await(batch.commit())
-                                Tasks.await(db.waitForPendingWrites())
-                            }
-                            Tasks.await(db.collection("users").document(uid).delete())
-                            RoomAccountDeletionLocalStore(getApplication()).clearUserData(uid)
-                            deletionPrefs.edit()
-                                .remove("deletion_pending_$uid")
-                                .remove("deletion_scheduled_$uid")
-                                .apply()
-
-                            withContext(Dispatchers.Main) {
-                                _deletionNotice.value = "The 7-day grace period expired. Previous cloud account data has been permanently cleared, and your session is initialized as a fresh account."
-                            }
-                        }
+                if (auth.currentUser?.uid != uid || !doc.exists() || doc.getString("deletionStatus") != "PENDING_DELETION") return@launch
+                withContext(Dispatchers.Main) {
+                    if (auth.currentUser?.uid == uid) {
+                        _deletionNotice.value = getApplication<Application>().getString(com.example.R.string.settings_legacy_deletion_notice)
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
-                // Graceful fallback if offline
+                // An offline/permission failure is not a completed deletion and must not erase data.
             }
         }
     }

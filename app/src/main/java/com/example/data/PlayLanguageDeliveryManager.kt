@@ -2,7 +2,7 @@ package com.example.data
 
 import android.app.Activity
 import android.content.Context
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.google.android.gms.tasks.Task
 import com.google.android.play.core.splitcompat.SplitCompat
 import com.google.android.play.core.splitinstall.SplitInstallException
@@ -200,7 +200,7 @@ open class PlayLanguageDeliveryManager(
                 val message = if (exception is SplitInstallException) {
                     getErrorMessage(errorCode)
                 } else {
-                    exception.message ?: "Failed to start language installation"
+                    "Failed to start language installation"
                 }
                 _installState.value = PlayLanguageInstallState.Failed(
                     sessionId = -1,
@@ -212,7 +212,7 @@ open class PlayLanguageDeliveryManager(
             }
             task
         } catch (e: Exception) {
-            val message = e.message ?: "Failed to initiate language installation"
+            val message = "Failed to initiate language installation"
             _installState.value = PlayLanguageInstallState.Failed(
                 sessionId = -1,
                 language = language,

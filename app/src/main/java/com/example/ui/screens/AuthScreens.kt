@@ -161,7 +161,7 @@ fun WelcomeScreen(
                     Toast.makeText(context, context.getString(R.string.auth_no_token), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, context.getString(R.string.auth_google_failed, e.localizedMessage), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.auth_google_failed, context.getString(R.string.auth_google_signup_failed)), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -389,7 +389,7 @@ fun LoginScreen(
                     Toast.makeText(context, context.getString(R.string.auth_no_token), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, context.getString(R.string.auth_google_failed, e.localizedMessage), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.auth_google_failed, context.getString(R.string.auth_google_signup_failed)), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -687,7 +687,7 @@ fun RegisterScreen(
                     authViewModel.loginWithGoogleCredential(idToken)
                 }
             } catch (e: Exception) {
-                localErrorMsg = e.localizedMessage ?: context.getString(R.string.auth_google_signup_failed)
+                localErrorMsg = context.getString(R.string.auth_google_signup_failed)
             }
         }
     }

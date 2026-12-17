@@ -20,7 +20,29 @@ enum class AccountDeletionStage {
     PREPARATION,
     REMOTE_DATA,
     LOCAL_DATA,
-    AUTH_ACCOUNT
+    AUTH_ACCOUNT,
+    SESSION
+}
+
+enum class AccountDeletionMessage(val fallback: String) {
+    NO_ACCOUNT("No signed-in account was found."),
+    GUEST("Guest profiles do not have a cloud account. Use Delete Local Data instead."),
+    INVALID_OWNER("The active account identifier is invalid."),
+    WORKSPACE_CHANGED("The active workspace changed. Sign in again and retry account deletion."),
+    PASSWORD_PROVIDER("This account does not use password sign-in."),
+    EMAIL_UNAVAILABLE("The account email address is unavailable."),
+    PASSWORD_EMPTY("Enter your current password to continue."),
+    GOOGLE_PROVIDER("This account is not connected to Google Sign-In."),
+    GOOGLE_TOKEN_EMPTY("Google identity verification did not return a valid token."),
+    REAUTH_FAILED("Identity verification failed. Check your credentials and try again."),
+    PREPARATION_FAILED("Could not safely stop synchronization and reminders."),
+    REMOTE_FAILED("Cloud data could not be deleted. No local data or account was removed."),
+    ACCOUNT_CHANGED("The signed-in account changed. Deletion was stopped without touching the new account."),
+    ACCOUNT_CHANGED_AFTER_REMOTE("The account changed after cloud cleanup. Local data and authentication were not deleted."),
+    LOCAL_FAILED("Cloud data was deleted, but local cleanup failed. Retry before using another account."),
+    ACCOUNT_CHANGED_AFTER_LOCAL("The account changed during cleanup. Authentication was not deleted."),
+    AUTH_FAILED("Cloud and local data were deleted, but the sign-in account could not be removed. Sign in again and retry Delete Account."),
+    SESSION_FAILED("The account and data were removed, but session cleanup failed. Restart the app before signing in again.")
 }
 
 sealed interface AccountDeletionResult {
@@ -56,25 +78,26 @@ interface AccountDeletionLocalStore {
  */
 class AccountDeletionCoordinator(
     private val gateway: AccountDeletionGateway,
-    private val localStore: AccountDeletionLocalStore
+    private val localStore: AccountDeletionLocalStore,
+    private val messageProvider: (AccountDeletionMessage) -> String = { it.fallback }
 ) {
     suspend fun delete(credential: AccountDeletionCredential): AccountDeletionResult {
         val account = gateway.currentAccount()
-            ?: return failure(AccountDeletionStage.VALIDATION, "No signed-in account was found.")
+            ?: return failure(AccountDeletionStage.VALIDATION, AccountDeletionMessage.NO_ACCOUNT)
 
         if (account.isAnonymous) {
             return failure(
                 AccountDeletionStage.VALIDATION,
-                "Guest profiles do not have a cloud account. Use Delete Local Data instead."
+                AccountDeletionMessage.GUEST
             )
         }
         if (account.uid.isBlank()) {
-            return failure(AccountDeletionStage.VALIDATION, "The active account identifier is invalid.")
+            return failure(AccountDeletionStage.VALIDATION, AccountDeletionMessage.INVALID_OWNER)
         }
         if (localStore.activeUid() != account.uid) {
             return failure(
                 AccountDeletionStage.VALIDATION,
-                "The active workspace changed. Sign in again and retry account deletion."
+                AccountDeletionMessage.WORKSPACE_CHANGED
             )
         }
 
@@ -85,10 +108,12 @@ class AccountDeletionCoordinator(
 
         try {
             gateway.reauthenticate(account.uid, credential)
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
         } catch (t: Throwable) {
             return failure(
                 AccountDeletionStage.REAUTHENTICATION,
-                t.safeMessage("Identity verification failed. Check your credentials and try again.")
+                AccountDeletionMessage.REAUTH_FAILED
             )
         }
 
@@ -98,10 +123,12 @@ class AccountDeletionCoordinator(
 
         try {
             localStore.prepareForDeletion(account.uid)
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
         } catch (t: Throwable) {
             return failure(
                 AccountDeletionStage.PREPARATION,
-                t.safeMessage("Could not safely stop synchronization and reminders.")
+                AccountDeletionMessage.PREPARATION_FAILED
             )
         }
 
@@ -111,27 +138,31 @@ class AccountDeletionCoordinator(
 
         try {
             gateway.deleteRemoteData(account.uid)
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
         } catch (t: Throwable) {
             return failure(
                 AccountDeletionStage.REMOTE_DATA,
-                t.safeMessage("Cloud data could not be deleted. No local data or account was removed.")
+                AccountDeletionMessage.REMOTE_FAILED
             )
         }
 
         if (!isSameActiveAccount(account.uid)) {
             return failure(
                 AccountDeletionStage.VALIDATION,
-                "The account changed after cloud cleanup. Local data and authentication were not deleted.",
+                AccountDeletionMessage.ACCOUNT_CHANGED_AFTER_REMOTE,
                 cloudDataDeleted = true
             )
         }
 
         try {
             localStore.clearUserData(account.uid)
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
         } catch (t: Throwable) {
             return failure(
                 AccountDeletionStage.LOCAL_DATA,
-                t.safeMessage("Cloud data was deleted, but local cleanup failed. Retry before using another account."),
+                AccountDeletionMessage.LOCAL_FAILED,
                 cloudDataDeleted = true
             )
         }
@@ -139,7 +170,7 @@ class AccountDeletionCoordinator(
         if (!isSameActiveAccount(account.uid)) {
             return failure(
                 AccountDeletionStage.VALIDATION,
-                "The account changed during cleanup. Authentication was not deleted.",
+                AccountDeletionMessage.ACCOUNT_CHANGED_AFTER_LOCAL,
                 cloudDataDeleted = true,
                 localDataDeleted = true
             )
@@ -147,37 +178,42 @@ class AccountDeletionCoordinator(
 
         try {
             gateway.deleteAuthenticationAccount(account.uid)
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
         } catch (t: Throwable) {
             return failure(
                 AccountDeletionStage.AUTH_ACCOUNT,
-                t.safeMessage(
-                    "Cloud and local data were deleted, but the sign-in account could not be removed. " +
-                        "Sign in again and retry Delete Account."
-                ),
+                AccountDeletionMessage.AUTH_FAILED,
                 cloudDataDeleted = true,
                 localDataDeleted = true
             )
         }
 
-        localStore.clearSession(account.uid)
+        try {
+            localStore.clearSession(account.uid)
+        } catch (t: kotlinx.coroutines.CancellationException) {
+            throw t
+        } catch (_: Throwable) {
+            return failure(AccountDeletionStage.SESSION, AccountDeletionMessage.SESSION_FAILED, cloudDataDeleted = true, localDataDeleted = true)
+        }
         return AccountDeletionResult.Success
     }
 
     private fun validateCredential(
         account: DeletionAccount,
         credential: AccountDeletionCredential
-    ): String? {
+    ): AccountDeletionMessage? {
         return when (credential) {
             is AccountDeletionCredential.Password -> when {
-                "password" !in account.providerIds -> "This account does not use password sign-in."
-                account.email.isNullOrBlank() -> "The account email address is unavailable."
-                credential.value.isBlank() -> "Enter your current password to continue."
+                "password" !in account.providerIds -> AccountDeletionMessage.PASSWORD_PROVIDER
+                account.email.isNullOrBlank() -> AccountDeletionMessage.EMAIL_UNAVAILABLE
+                credential.value.isBlank() -> AccountDeletionMessage.PASSWORD_EMPTY
                 else -> null
             }
 
             is AccountDeletionCredential.GoogleIdToken -> when {
-                "google.com" !in account.providerIds -> "This account is not connected to Google Sign-In."
-                credential.value.isBlank() -> "Google identity verification did not return a valid token."
+                "google.com" !in account.providerIds -> AccountDeletionMessage.GOOGLE_PROVIDER
+                credential.value.isBlank() -> AccountDeletionMessage.GOOGLE_TOKEN_EMPTY
                 else -> null
             }
         }
@@ -193,18 +229,13 @@ class AccountDeletionCoordinator(
 
     private fun accountChangedFailure() = failure(
         AccountDeletionStage.VALIDATION,
-        "The signed-in account changed. Deletion was stopped without touching the new account."
+        AccountDeletionMessage.ACCOUNT_CHANGED
     )
 
     private fun failure(
         stage: AccountDeletionStage,
-        message: String,
+        message: AccountDeletionMessage,
         cloudDataDeleted: Boolean = false,
         localDataDeleted: Boolean = false
-    ) = AccountDeletionResult.Failure(stage, message, cloudDataDeleted, localDataDeleted)
-
-    private fun Throwable.safeMessage(fallback: String): String {
-        val detail = localizedMessage?.trim().orEmpty()
-        return if (detail.isBlank()) fallback else "$fallback\n$detail"
-    }
+    ) = AccountDeletionResult.Failure(stage, messageProvider(message), cloudDataDeleted, localDataDeleted)
 }

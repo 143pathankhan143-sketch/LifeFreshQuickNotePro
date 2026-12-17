@@ -186,13 +186,13 @@ class LeadOperationService(
                     }
                 }
             } catch (error: Exception) {
-                warnings += "Lead save hua, lekin reminder sync nahi ho saka: ${error.message.orEmpty()}"
+                warnings += "Lead save hua, lekin reminder sync nahi ho saka: Please try again."
             }
 
             try {
                 onLeadSaved(entity)
             } catch (error: Exception) {
-                warnings += "Lead local database mein save hua, lekin cloud sync start nahi ho saka: ${error.message.orEmpty()}"
+                warnings += "Lead local database mein save hua, lekin cloud sync start nahi ho saka: Please try again."
             }
 
             LeadSaveResult(
@@ -208,7 +208,7 @@ class LeadOperationService(
         } catch (error: Exception) {
             LeadSaveResult(
                 status = LeadSaveStatus.DATABASE_ERROR,
-                message = "Lead save nahi ho saka: ${error.message.orEmpty()}"
+                message = "Lead save nahi ho saka: Please try again."
             )
         }
     }
