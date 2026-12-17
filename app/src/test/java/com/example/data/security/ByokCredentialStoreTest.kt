@@ -196,6 +196,26 @@ class ByokCredentialStoreTest {
     }
 
     @Test
+    fun `explicit account deletion clears only current owner credentials and preserves unowned data`() {
+        CredentialProvider.entries.forEach { assertTrue(store.save(it, "synthetic-a-${it.id}").success) }
+        legacy.put(CredentialProvider.GEMINI.legacyKey, "synthetic-unowned")
+        owner = "owner-b"
+        assertTrue(store.save(CredentialProvider.GROQ, "synthetic-b").success)
+        assertEquals(CredentialIssue.ACCOUNT_CHANGED, store.clearAccount("owner-a").issue)
+        assertTrue(store.clearAccount("owner-b").success)
+        assertNull(store.read(CredentialProvider.GROQ).key)
+        owner = "owner-a"
+        CredentialProvider.entries.forEach { assertEquals("synthetic-a-${it.id}", store.read(it).key) }
+        assertTrue(legacy.contains(CredentialProvider.GEMINI.legacyKey))
+        secure.failNextCommit = true
+        assertEquals(CredentialIssue.STORAGE_UNAVAILABLE, store.clearAccount(owner).issue)
+        CredentialProvider.entries.forEach { assertTrue(secure.contains(ByokCredentialStore.accountKey(owner, it))) }
+        assertTrue(store.clearAccount(owner).success)
+        CredentialProvider.entries.forEach { assertFalse(secure.contains(ByokCredentialStore.accountKey(owner, it))) }
+        assertTrue(legacy.contains(CredentialProvider.GEMINI.legacyKey))
+    }
+
+    @Test
     fun `failed account save is not exposed and can be retried`() {
         secure.failNextCommit = true
         assertEquals(CredentialIssue.STORAGE_UNAVAILABLE, store.save(CredentialProvider.OPENROUTER, "synthetic-failed").issue)

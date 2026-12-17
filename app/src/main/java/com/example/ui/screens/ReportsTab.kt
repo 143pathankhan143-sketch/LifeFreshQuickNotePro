@@ -1,12 +1,8 @@
 package com.example.ui.screens
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -29,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.example.data.database.LeadEntity
 import com.example.pdf.PdfGenerator
 import com.example.ui.viewmodel.CRMViewModel
@@ -38,8 +33,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import androidx.compose.ui.res.stringResource
 import com.example.R
 
@@ -62,25 +55,24 @@ fun ReportsTab(viewModel: CRMViewModel) {
         } else if (!isDownloading && !isSharing) {
             isDownloading = true
             coroutineScope.launch {
+                var tempFile: File? = null
                 try {
-                    val tempFile = withContext(Dispatchers.IO) {
-                        PdfGenerator.generateCrmReport(context, activeLeads)
-                    }
-                    
-                    val displayName = "LifeFresh_CRM_Report_${System.currentTimeMillis() / 1000}.pdf"
-                    val savedUri = withContext(Dispatchers.IO) {
-                        savePdfToDownloads(context, tempFile, displayName)
-                    }
-                    
+                    val file = withContext(Dispatchers.IO) { PdfGenerator.generateCrmReport(context, activeLeads) }
+                    tempFile = file
+                    val displayName = "LifeFresh_CRM_Report_${System.currentTimeMillis()}.pdf"
+                    val savedUri = withContext(Dispatchers.IO) { savePdfToDownloads(context, file, displayName) }
                     if (savedUri != null) {
-                        val locationInfo = if (savedUri.scheme == "content") "Downloads" else savedUri.path ?: "Downloads"
+                        val locationInfo = com.example.data.backup.SecureExportFiles.displayLocation(context, savedUri)
                         Toast.makeText(context, context.getString(R.string.reports_downloaded, locationInfo), Toast.LENGTH_LONG).show()
                     } else {
                         Toast.makeText(context, context.getString(R.string.reports_save_failed), Toast.LENGTH_LONG).show()
                     }
-                } catch (e: Exception) {
-                    Toast.makeText(context, context.getString(R.string.reports_gen_error, e.localizedMessage), Toast.LENGTH_LONG).show()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Toast.makeText(context, context.getString(R.string.reports_gen_error, context.getString(R.string.reports_generate_failed)), Toast.LENGTH_LONG).show()
                 } finally {
+                    tempFile?.let { com.example.data.backup.SecureExportFiles.deleteShare(context, it) }
                     isDownloading = false
                 }
             }
@@ -93,26 +85,21 @@ fun ReportsTab(viewModel: CRMViewModel) {
         } else if (!isDownloading && !isSharing) {
             isSharing = true
             coroutineScope.launch {
+                var tempFile: File? = null
+                var shareLaunched = false
                 try {
-                    val tempFile = withContext(Dispatchers.IO) {
-                        PdfGenerator.generateCrmReport(context, activeLeads)
-                    }
-                    
-                    val authority = "${context.packageName}.fileprovider"
-                    val fileUri: Uri = FileProvider.getUriForFile(context, authority, tempFile)
-                    
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, fileUri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    
-                    val chooser = Intent.createChooser(shareIntent, "Share LifeFresh PDF Report")
-                    context.startActivity(chooser)
+                    val file = withContext(Dispatchers.IO) { PdfGenerator.generateCrmReport(context, activeLeads) }
+                    tempFile = file
+                    val shareIntent = com.example.data.backup.SecureExportFiles.shareFile(context, file)
+                    context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.reports_share_chooser)))
+                    shareLaunched = true
                     Toast.makeText(context, context.getString(R.string.reports_ready), Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, context.getString(R.string.reports_share_error, e.localizedMessage), Toast.LENGTH_LONG).show()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    Toast.makeText(context, context.getString(R.string.reports_share_error, context.getString(R.string.reports_share_failed)), Toast.LENGTH_LONG).show()
                 } finally {
+                    if (!shareLaunched) tempFile?.let { com.example.data.backup.SecureExportFiles.deleteShare(context, it) }
                     isSharing = false
                 }
             }
@@ -438,68 +425,5 @@ fun ReportsTab(viewModel: CRMViewModel) {
     }
 }
 
-fun savePdfToDownloads(context: Context, srcFile: File, displayName: String): Uri? {
-    val contentResolver = context.contentResolver
-    
-    // Strategy 1: MediaStore for Android Q (API 29) and above
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        try {
-            val contentValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download")
-            }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
-            if (uri != null) {
-                contentResolver.openOutputStream(uri)?.use { outputStream ->
-                    FileInputStream(srcFile).use { inputStream ->
-                        inputStream.copyTo(outputStream)
-                    }
-                }
-                return uri
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("PdfSave", "MediaStore insert failed, trying legacy fallback", e)
-        }
-    }
-    
-    // Strategy 2: Legacy public external Downloads folder (Pre-Q or as fallback)
-    try {
-        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        if (downloadsDir != null) {
-            if (!downloadsDir.exists()) {
-                downloadsDir.mkdirs()
-            }
-            val destFile = File(downloadsDir, displayName)
-            FileInputStream(srcFile).use { inputStream ->
-                FileOutputStream(destFile).use { outputStream ->
-                    inputStream.copyTo(outputStream)
-                }
-            }
-            return Uri.fromFile(destFile)
-        }
-    } catch (e: Exception) {
-        android.util.Log.e("PdfSave", "Legacy external storage copy failed, trying app folder fallback", e)
-    }
-
-    // Strategy 3: Guaranteed success fallback - App-specific external download folder (No permissions needed)
-    try {
-        val appDownloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        if (appDownloadsDir != null) {
-            if (!appDownloadsDir.exists()) {
-                appDownloadsDir.mkdirs()
-            }
-            val destFile = File(appDownloadsDir, displayName)
-            FileInputStream(srcFile).use { inputStream ->
-                FileOutputStream(destFile).use { outputStream ->
-                    inputStream.copyTo(outputStream)
-                }
-            }
-            return Uri.fromFile(destFile)
-        }
-    } catch (e: Exception) {
-        android.util.Log.e("PdfSave", "App-specific external storage copy failed", e)
-    }
-
-    return null
-}
+fun savePdfToDownloads(context: Context, srcFile: File, displayName: String): Uri? =
+    com.example.data.backup.SecureExportFiles.savePdf(context, srcFile, displayName)

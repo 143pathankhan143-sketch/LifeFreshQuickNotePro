@@ -48,33 +48,65 @@ class LeadSyncMutationCoordinator(
         return user == null || user.isAnonymous || user.uid.isBlank() || ownerUid != user.uid || (activeFirebaseUid != null && activeFirebaseUid != ownerUid)
     }
 
-    suspend fun upsertLead(lead: LeadEntity, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER) {
-        require(lead.ownerUid.isNotBlank()) { "Cannot upsert lead with blank ownerUid" }
+    private fun requireOwner(ownerUid: String) {
+        require(ownerUid.isNotBlank()) { "Cannot use a blank ownerUid" }
+        val user = currentUserProvider()
+        val activeUid = if (user != null) user.uid else com.example.data.ActiveAccountStore.getActiveUid(context)
+        require(activeUid == ownerUid) { "The active account does not match the requested owner" }
+    }
+
+    suspend fun upsertLead(lead: LeadEntity, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER, scheduleSync: Boolean = true) {
+        requireOwner(lead.ownerUid)
         val now = System.currentTimeMillis()
         val isGuest = isGuestUser(lead.ownerUid)
-
         val isRemote = origin == LeadWriteOrigin.REMOTE_SYNC || origin == LeadWriteOrigin.REMOTE_RESTORE
 
-        if (isGuest) {
-            if (isRemote) {
-                leadDao.insertLeadSync(lead)
-            } else {
+        if (isRemote && lead.isDraft) return // Existing cloud drafts are preserved, never imported as normal leads.
+
+        if (lead.isDraft) {
+            database.withTransaction {
+                val existing = metadataDao.getByLeadId(lead.id, lead.ownerUid)
+                if (existing != null) {
+                    metadataDao.insertOrUpdate(existing.copy(
+                        localVersion = existing.localVersion + 1L,
+                        localUpdatedAt = now,
+                        syncState = DraftSyncPolicy.LOCAL_ONLY,
+                        deleted = false,
+                        deletedAt = null,
+                        lastError = null,
+                        retryCount = 0
+                    ))
+                }
+                syncDao.quarantinePendingForDraft(lead.ownerUid, lead.id, now)
                 leadDao.insertLead(lead)
             }
             return
         }
 
-        database.withTransaction {
+        if (isGuest) {
+            if (!isRemote) leadDao.insertLead(lead)
+            return
+        }
+
+        val queued = database.withTransaction {
+            val existingLead = leadDao.getLeadById(lead.id, lead.ownerUid)
+            if (isRemote && existingLead?.isDraft == true) return@withTransaction false
             val existingMeta = metadataDao.getByLeadId(lead.id, lead.ownerUid)
             val pendingMutations = syncDao.getPendingMutationsForEntity(lead.ownerUid, "LEAD", lead.id)
+            if (!isRemote && existingLead == lead && pendingMutations.any { it.operation == "UPSERT" }) {
+                return@withTransaction false // Same publication/write already queued.
+            }
+            if (!isRemote && existingLead?.isDraft == true) {
+                syncDao.quarantinePendingForDraft(lead.ownerUid, lead.id, now)
+            }
             val isLocalDeleted = (existingMeta != null && existingMeta.deleted) || pendingMutations.any { it.operation == "DELETE" }
             if (isRemote && isLocalDeleted) {
-                return@withTransaction
+                return@withTransaction false
             }
 
             val hasLocalPendingUpsert = (existingMeta != null && existingMeta.syncState == "PENDING" && !existingMeta.deleted) || pendingMutations.any { it.operation == "UPSERT" }
             if (origin == LeadWriteOrigin.REMOTE_RESTORE && hasLocalPendingUpsert) {
-                return@withTransaction
+                return@withTransaction false
             }
 
             val newVersion = if (isRemote) {
@@ -148,9 +180,10 @@ class LeadSyncMutationCoordinator(
                 )
                 syncDao.insertMutation(mutation)
             }
+            !isRemote
         }
 
-        if (!isRemote && syncPreferences.isAutomaticSyncEnabled()) {
+        if (queued && scheduleSync && syncPreferences.isAutomaticSyncEnabled()) {
             try {
                 SyncScheduler.enqueueMutationSync(context, lead.ownerUid)
             } catch (_: Exception) {
@@ -158,26 +191,44 @@ class LeadSyncMutationCoordinator(
         }
     }
 
-    suspend fun upsertLeads(leads: List<LeadEntity>, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER) {
+    suspend fun upsertLeads(leads: List<LeadEntity>, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER, scheduleSync: Boolean = true) {
         for (lead in leads) {
-            upsertLead(lead, origin)
+            upsertLead(lead, origin, scheduleSync)
         }
     }
 
     suspend fun deleteLead(leadId: String, ownerUid: String, origin: LeadWriteOrigin = LeadWriteOrigin.LOCAL_USER) {
-        require(ownerUid.isNotBlank()) { "Cannot delete lead with blank ownerUid" }
+        requireOwner(ownerUid)
         val now = System.currentTimeMillis()
         val isGuest = isGuestUser(ownerUid)
+        val isRemote = origin == LeadWriteOrigin.REMOTE_SYNC || origin == LeadWriteOrigin.REMOTE_RESTORE
 
         if (isGuest) {
-            leadDao.deleteLeadById(leadId, ownerUid)
+            if (!isRemote) leadDao.deleteLeadById(leadId, ownerUid)
             return
         }
 
-        val isRemote = origin == LeadWriteOrigin.REMOTE_SYNC || origin == LeadWriteOrigin.REMOTE_RESTORE
-
         database.withTransaction {
+            val existingLead = leadDao.getLeadById(leadId, ownerUid)
             val existingMeta = metadataDao.getByLeadId(leadId, ownerUid)
+            if (existingLead?.isDraft == true) {
+                if (!isRemote) {
+                    syncDao.quarantinePendingForDraft(ownerUid, leadId, now)
+                    val marker = existingMeta?.copy(
+                        localVersion = existingMeta.localVersion + 1L,
+                        localUpdatedAt = now,
+                        syncState = DraftSyncPolicy.LOCAL_ONLY,
+                        deleted = true,
+                        deletedAt = now,
+                        lastError = null,
+                        retryCount = 0
+                    ) ?: LeadSyncMetadataEntity(ownerUid = ownerUid, leadId = leadId, localUpdatedAt = now,
+                        syncState = DraftSyncPolicy.LOCAL_ONLY, deleted = true, deletedAt = now, localVersion = 1L)
+                    metadataDao.insertOrUpdate(marker)
+                    leadDao.deleteLeadById(leadId, ownerUid)
+                }
+                return@withTransaction
+            }
             val newVersion = if (isRemote) {
                 existingMeta?.localVersion ?: 1L
             } else {
@@ -243,29 +294,19 @@ class LeadSyncMutationCoordinator(
     }
 
     fun computePayloadHash(lead: LeadEntity, version: Long): String {
-        val canonical = buildString {
-            append("LEAD|")
-            append(lead.ownerUid).append("|")
-            append(lead.id).append("|")
-            append(lead.name).append("|")
-            append(lead.mobile).append("|")
-            append(lead.diseases).append("|")
-            append(lead.relation).append("|")
-            append(lead.status).append("|")
-            append(lead.notes).append("|")
-            append(lead.reminderDate).append("|")
-            append(lead.reminderTime).append("|")
-            append(lead.reminderStatus).append("|")
-            append(lead.archived).append("|")
-            append(lead.lastCall).append("|")
-            append(lead.timestamp).append("|")
-            append(version)
-        }
+        val canonical = org.json.JSONArray().apply {
+            put("LEAD-v2"); put(lead.ownerUid); put(lead.id); put(lead.name); put(lead.mobile)
+            put(lead.diseases); put(lead.otherDisease); put(lead.relation); put(lead.otherRelation)
+            put(lead.status); put(lead.reminderDate); put(lead.reminderTime); put(lead.reminderNote)
+            put(lead.reminderStatus); put(lead.reminderRepeat); put(lead.notes); put(lead.archived)
+            put(lead.lastCall ?: org.json.JSONObject.NULL); put(lead.timestamp); put(lead.notesUpdatedAt)
+            put(lead.reminderUpdatedAt); put(lead.isDraft); put(version)
+        }.toString()
         return sha256(canonical)
     }
 
     fun computeDeleteHash(leadId: String, ownerUid: String, version: Long): String {
-        val canonical = "DELETE|${ownerUid}|${leadId}|${version}"
+        val canonical = org.json.JSONArray().apply { put("DELETE-v2"); put(ownerUid); put(leadId); put(version) }.toString()
         return sha256(canonical)
     }
 

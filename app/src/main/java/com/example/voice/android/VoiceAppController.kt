@@ -1,7 +1,7 @@
 package com.example.voice.android
 
 import android.content.Context
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.voice.AiVoicePlayer
 import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.voice.GeminiTtsClient

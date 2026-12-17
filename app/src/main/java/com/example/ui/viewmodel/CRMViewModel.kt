@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.SavedStateHandle
+import androidx.room.withTransaction
 import com.example.audio.AlarmSynthesizer
 import com.example.audio.ReminderScheduler
 import com.example.data.database.AppDatabase
@@ -41,12 +42,13 @@ import java.util.*
 class CRMViewModel(application: Application, private val savedStateHandle: SavedStateHandle) : AndroidViewModel(application) {
 
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        android.util.Log.e("CRMViewModel", "Caught unhandled coroutine exception: ${throwable.message}", throwable)
+        com.example.util.SafeDiagnostics.e("CRMViewModel", "Unhandled coroutine exception", throwable)
     }
 
     private val sharedPrefs: SharedPreferences =
         application.getSharedPreferences("lifefresh_prefs", Context.MODE_PRIVATE)
     private val preservedGuestOwnerKey = "preserved_guest_owner_uid"
+    private fun text(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
 
     private val database = AppDatabase.getDatabase(application)
     private val leadSyncMutationCoordinator = com.example.sync.LeadSyncMutationCoordinator(
@@ -67,34 +69,82 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             val newUid = auth.currentUser?.uid
             if (newUid != _currentUidFlow.value) {
                 _currentUidFlow.value = newUid
-                if (newUid == null) {
-                    clearInMemoryStateOnSignOut()
-                }
-            }
-        }
-    }
-
-    private suspend fun claimLegacyLeadsIfNecessary(uid: String) {
-        if (uid.isBlank()) return
-        val isClaimed = sharedPrefs.getBoolean("legacy_unowned_leads_claimed", false)
-        if (!isClaimed) {
-            try {
-                repository.claimUnownedLeads(uid)
-                sharedPrefs.edit().putBoolean("legacy_unowned_leads_claimed", true).apply()
-            } catch (e: Exception) {
-                android.util.Log.e("CRMViewModel", "Error claiming legacy unowned leads", e)
+                clearInMemoryStateOnSignOut()
+                if (!newUid.isNullOrBlank()) loadCloudStateForOwner(newUid)
             }
         }
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val accountScopedLeadsFlow: Flow<List<LeadEntity>> = _currentUidFlow.flatMapLatest { uid ->
-        if (uid.isNullOrBlank()) {
-            flowOf(emptyList())
-        } else {
-            flow {
-                claimLegacyLeadsIfNecessary(uid)
-                emitAll(repository.getAllLeads(uid))
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else repository.getAllLeads(uid)
+    }
+
+    fun getLegacyLeadCount(onComplete: (Int) -> Unit) {
+        val active = FirebaseAuth.getInstance().currentUser
+        if (active == null || active.isAnonymous || active.uid.isBlank()) { onComplete(0); return }
+        val uid = active.uid
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = runCatching { database.leadDao.getAllLeadsList("").size }.getOrDefault(0)
+            withContext(Dispatchers.Main) { if (FirebaseAuth.getInstance().currentUser?.uid == uid) onComplete(count) }
+        }
+    }
+
+    /** Legacy data has no owner; it is only assigned after explicit confirmation in Settings. */
+    fun claimLegacyLeads(onComplete: (Boolean, Int) -> Unit) {
+        val active = FirebaseAuth.getInstance().currentUser
+        if (active == null || active.isAnonymous || active.uid.isBlank()) { onComplete(false, 0); return }
+        val uid = active.uid
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val (moved, processed) = database.withTransaction {
+                    val current = FirebaseAuth.getInstance().currentUser
+                    require(current != null && !current.isAnonymous && current.uid == uid) { "Account changed" }
+                    val unowned = database.leadDao.getAllLeadsList("").sortedBy { it.id }
+                    val target = database.leadDao.getAllLeadsList(uid)
+                    val ids = target.mapTo(mutableSetOf()) { it.id }
+                    val mobiles = target.filterNot { it.isDraft }.sortedByDescending { it.id }.associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
+                    val idMap = mutableMapOf<String, String>()
+                    val leads = mutableListOf<LeadEntity>()
+                    for (lead in unowned) {
+                        val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
+                        val duplicate = if (!lead.isDraft && mobile.isNotBlank()) mobiles[mobile] else null
+                        if (duplicate != null) { idMap[lead.id] = duplicate.id; continue }
+                        val id = if (ids.add(lead.id)) lead.id else UUID.randomUUID().toString().also { ids.add(it) }
+                        idMap[lead.id] = id
+                        val targetLead = lead.copy(ownerUid = uid, id = id)
+                        leads.add(targetLead)
+                        if (!lead.isDraft && mobile.isNotBlank()) mobiles[mobile] = targetLead
+                    }
+                    if (leads.isNotEmpty()) repository.insertLeads(leads, com.example.sync.LeadWriteOrigin.LOCAL_IMPORT, scheduleSync = false)
+                    val oldLogs = database.callLogDao.getAllForOwnerUnordered("")
+                    val existingLogs = database.callLogDao.getAllForOwnerUnordered(uid)
+                    val logs = com.example.data.backup.CallLogReconciliation.forTarget(oldLogs, existingLogs, uid, idMap)
+                    if (logs.isNotEmpty()) database.callLogDao.insertAll(logs)
+                    if (unowned.isNotEmpty()) database.syncDao.quarantinePendingForLocalDrafts("", System.currentTimeMillis())
+                    unowned.forEach { lead ->
+                        database.callLogDao.deleteForLead("", lead.id)
+                        database.leadDao.deleteLeadById(lead.id, "")
+                    }
+                    val after = FirebaseAuth.getInstance().currentUser
+                    require(after != null && !after.isAnonymous && after.uid == uid) { "Account changed" }
+                    leads to unowned.size
+                }
+                if (processed > 0) {
+                    sharedPrefs.edit().putBoolean("legacy_unowned_leads_claimed_$uid", true).apply()
+                    if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                        runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), moved) }
+                        if (moved.any { !it.isDraft } && com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) {
+                            runCatching { com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), uid) }
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) { if (FirebaseAuth.getInstance().currentUser?.uid == uid) onComplete(true, processed) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Legacy claim failed", e)
+                withContext(Dispatchers.Main) { if (FirebaseAuth.getInstance().currentUser?.uid == uid) onComplete(false, 0) }
             }
         }
     }
@@ -121,60 +171,81 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         onComplete: (Boolean, String) -> Unit
     ) {
         if (guestOwnerUid.isBlank() || targetOwnerUid.isBlank() || guestOwnerUid == targetOwnerUid) {
-            onComplete(false, "Guest or account identity is invalid.")
+            onComplete(false, text(R.string.crm_guest_invalid))
+            return
+        }
+        val expectedGuest = getApplication<Application>().getSharedPreferences("lifefresh_guest_transition_prefs", Context.MODE_PRIVATE)
+            .getString("pending_guest_owner_uid", null) ?: sharedPrefs.getString(preservedGuestOwnerKey, null)
+        val target = FirebaseAuth.getInstance().currentUser
+        if (target == null || target.isAnonymous || target.uid != targetOwnerUid || expectedGuest != guestOwnerUid) {
+            onComplete(false, text(R.string.crm_guest_invalid))
             return
         }
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val guestLeads = database.leadDao.getAllLeadsList(guestOwnerUid)
-                if (guestLeads.isEmpty()) {
-                    sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
-                    withContext(Dispatchers.Main) { onComplete(true, "No guest data needed to be moved.") }
-                    return@launch
-                }
-
-                ReminderScheduler.cancelAllRemindersForUser(getApplication(), guestOwnerUid)
-
-                val movedLeads = guestLeads.map { lead ->
-                    val existing = database.leadDao.getLeadById(lead.id, targetOwnerUid)
-                    if (existing == null) {
-                        lead.copy(ownerUid = targetOwnerUid)
-                    } else {
-                        lead.copy(
-                            ownerUid = targetOwnerUid,
-                            id = java.util.UUID.randomUUID().toString()
-                        )
+                val (movedLeads, sourceLeads) = database.withTransaction {
+                    val targetUser = FirebaseAuth.getInstance().currentUser
+                    require(targetUser != null && !targetUser.isAnonymous && targetUser.uid == targetOwnerUid) { "The active account changed" }
+                    val sourceLeads = database.leadDao.getAllLeadsList(guestOwnerUid).sortedBy { it.id }
+                    val targetLeads = database.leadDao.getAllLeadsList(targetOwnerUid)
+                    val targetById = targetLeads.associateBy { it.id }.toMutableMap()
+                    val targetMobiles = targetLeads.filterNot { it.isDraft }.sortedByDescending { it.id }.associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
+                    val moved = mutableListOf<LeadEntity>()
+                    val idMap = mutableMapOf<String, String>()
+                    for (lead in sourceLeads) {
+                        val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
+                        val duplicate = if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] else null
+                        if (duplicate != null) {
+                            idMap[lead.id] = duplicate.id
+                            continue
+                        }
+                        val id = if (targetById.containsKey(lead.id)) UUID.randomUUID().toString() else lead.id
+                        val targetLead = lead.copy(ownerUid = targetOwnerUid, id = id)
+                        targetById[id] = targetLead
+                        if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] = targetLead
+                        idMap[lead.id] = id
+                        moved.add(targetLead)
                     }
-                }
-
-                // Route through the repository so authenticated writes enter the normal outbox/sync path.
-                repository.insertLeads(movedLeads)
-                // Move the guest's call history along, remapping any lead that
-                // had to get a fresh id because the target account already owns it.
-                try {
+                    if (moved.isNotEmpty()) repository.insertLeads(moved, scheduleSync = false)
                     val guestLogs = database.callLogDao.getAllForOwnerUnordered(guestOwnerUid)
                     if (guestLogs.isNotEmpty()) {
-                        val idMap = guestLeads.mapIndexed { idx, l -> l.id to movedLeads[idx].id }.toMap()
-                        database.callLogDao.insertAll(
-                            guestLogs.map { it.copy(ownerUid = targetOwnerUid, leadId = idMap[it.leadId] ?: it.leadId) }
-                        )
-                        database.callLogDao.deleteForOwner(guestOwnerUid)
+                        val existingLogs = database.callLogDao.getAllForOwnerUnordered(targetOwnerUid)
+                        val logs = com.example.data.backup.CallLogReconciliation.forTarget(guestLogs, existingLogs, targetOwnerUid, idMap)
+                        if (logs.isNotEmpty()) database.callLogDao.insertAll(logs)
+                        sourceLeads.forEach { database.callLogDao.deleteForLead(guestOwnerUid, it.id) }
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("GuestDataTransfer", "Failed to move call logs", e)
+                    if (sourceLeads.isNotEmpty()) database.leadDao.clearLeadsForUser(guestOwnerUid)
+                    val after = FirebaseAuth.getInstance().currentUser
+                    require(after != null && !after.isAnonymous && after.uid == targetOwnerUid) { "The active account changed" }
+                    moved to sourceLeads
                 }
-                database.leadDao.clearLeadsForUser(guestOwnerUid)
-                ReminderScheduler.rescheduleAllReminders(getApplication(), movedLeads)
-                sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
+                sourceLeads.forEach { runCatching { ReminderScheduler.cancelReminder(getApplication(), guestOwnerUid, it.id) } }
+                if (FirebaseAuth.getInstance().currentUser?.uid == targetOwnerUid) {
+                    if (movedLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), movedLeads) }
+                    if (movedLeads.any { !it.isDraft } && com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) {
+                        runCatching { com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), targetOwnerUid) }
+                    }
+                }
+                if (FirebaseAuth.getInstance().currentUser?.uid == targetOwnerUid && sharedPrefs.getString(preservedGuestOwnerKey, null) == guestOwnerUid) {
+                    sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
+                }
 
                 withContext(Dispatchers.Main) {
-                    onComplete(true, "Moved ${movedLeads.size} guest lead${if (movedLeads.size == 1) "" else "s"} to your account.")
+                    if (FirebaseAuth.getInstance().currentUser?.uid != targetOwnerUid) {
+                        onComplete(false, text(R.string.crm_guest_changed))
+                    } else if (sourceLeads.isEmpty()) {
+                        onComplete(true, text(R.string.crm_guest_empty))
+                    } else {
+                        onComplete(true, text(R.string.crm_guest_move_done, sourceLeads.size, movedLeads.size, sourceLeads.size - movedLeads.size))
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("GuestDataTransfer", "Failed to move guest data", e)
+                com.example.util.SafeDiagnostics.e("GuestDataTransfer", "Failed to move guest data", e)
                 withContext(Dispatchers.Main) {
-                    onComplete(false, e.localizedMessage ?: "Failed to move guest data to the signed-in account.")
+                    onComplete(false, text(R.string.crm_guest_move_failed))
                 }
             }
         }
@@ -185,53 +256,82 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         transitionGuestOwnerUid: String? = null,
         onComplete: ((Boolean, String) -> Unit)? = null
     ) {
-        if (newGuestOwnerUid.isBlank()) {
-            onComplete?.invoke(false, "Guest identity is invalid.")
+        val activeGuest = FirebaseAuth.getInstance().currentUser
+        if (newGuestOwnerUid.isBlank() || activeGuest == null || !activeGuest.isAnonymous || activeGuest.uid != newGuestOwnerUid) {
+            onComplete?.invoke(false, text(R.string.crm_guest_invalid))
             return
         }
 
-        val sourceOwnerUid = transitionGuestOwnerUid?.takeIf { it.isNotBlank() }
-            ?: sharedPrefs.getString(preservedGuestOwnerKey, null)
+        val preserved = sharedPrefs.getString(preservedGuestOwnerKey, null)
+        val pending = getApplication<Application>().getSharedPreferences("lifefresh_guest_transition_prefs", Context.MODE_PRIVATE)
+            .getString("pending_guest_owner_uid", null)
+        val sourceOwnerUid = transitionGuestOwnerUid?.takeIf { it.isNotBlank() } ?: preserved ?: pending
+        if (sourceOwnerUid != null && transitionGuestOwnerUid != null && sourceOwnerUid != preserved && sourceOwnerUid != pending) {
+            onComplete?.invoke(false, text(R.string.crm_guest_invalid))
+            return
+        }
 
         if (sourceOwnerUid.isNullOrBlank() || sourceOwnerUid == newGuestOwnerUid) {
-            onComplete?.invoke(true, "Guest workspace is ready.")
+            onComplete?.invoke(true, text(R.string.crm_guest_ready))
             return
         }
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val oldGuestLeads = database.leadDao.getAllLeadsList(sourceOwnerUid)
-                if (oldGuestLeads.isEmpty()) {
-                    sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
-                    withContext(Dispatchers.Main) { onComplete?.invoke(true, "Guest workspace is ready.") }
-                    return@launch
-                }
-
-                ReminderScheduler.cancelAllRemindersForUser(getApplication(), sourceOwnerUid)
-                val restoredLeads = oldGuestLeads.map { it.copy(ownerUid = newGuestOwnerUid) }
-                // Guest sessions stay local-only, so write directly to Room and do not enqueue cloud mutations.
-                database.leadDao.insertLeads(restoredLeads)
-                try {
+                val (restoredLeads, sourceLeads) = database.withTransaction {
+                    val active = FirebaseAuth.getInstance().currentUser
+                    require(active != null && active.isAnonymous && active.uid == newGuestOwnerUid) { "Guest account changed" }
+                    val sourceLeads = database.leadDao.getAllLeadsList(sourceOwnerUid).sortedBy { it.id }
+                    val targetLeads = database.leadDao.getAllLeadsList(newGuestOwnerUid)
+                    val targetById = targetLeads.associateBy { it.id }.toMutableMap()
+                    val targetMobiles = targetLeads.filterNot { it.isDraft }.sortedByDescending { it.id }.associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
+                    val restored = mutableListOf<LeadEntity>()
+                    val idMap = mutableMapOf<String, String>()
+                    for (lead in sourceLeads) {
+                        val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
+                        val byId = targetById[lead.id]
+                        val duplicate = if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] else null
+                        if (duplicate != null && (byId == null || byId.id == duplicate.id)) {
+                            idMap[lead.id] = duplicate.id
+                            continue
+                        }
+                        val id = if (byId != null) UUID.randomUUID().toString() else lead.id
+                        val targetLead = lead.copy(ownerUid = newGuestOwnerUid, id = id)
+                        targetById[id] = targetLead
+                        if (!lead.isDraft && mobile.isNotBlank()) targetMobiles[mobile] = targetLead
+                        idMap[lead.id] = id
+                        restored.add(targetLead)
+                    }
+                    if (restored.isNotEmpty()) database.leadDao.insertLeads(restored)
                     val oldLogs = database.callLogDao.getAllForOwnerUnordered(sourceOwnerUid)
                     if (oldLogs.isNotEmpty()) {
-                        // Lead ids are kept as-is here, so only the owner changes.
-                        database.callLogDao.insertAll(oldLogs.map { it.copy(ownerUid = newGuestOwnerUid) })
-                        database.callLogDao.deleteForOwner(sourceOwnerUid)
+                        val existingLogs = database.callLogDao.getAllForOwnerUnordered(newGuestOwnerUid)
+                        val logs = com.example.data.backup.CallLogReconciliation.forTarget(oldLogs, existingLogs, newGuestOwnerUid, idMap)
+                        if (logs.isNotEmpty()) database.callLogDao.insertAll(logs)
+                        sourceLeads.forEach { database.callLogDao.deleteForLead(sourceOwnerUid, it.id) }
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("GuestDataTransfer", "Failed to restore call logs", e)
+                    if (sourceLeads.isNotEmpty()) database.leadDao.clearLeadsForUser(sourceOwnerUid)
+                    val after = FirebaseAuth.getInstance().currentUser
+                    require(after != null && after.isAnonymous && after.uid == newGuestOwnerUid) { "Guest account changed" }
+                    restored to sourceLeads
                 }
-                database.leadDao.clearLeadsForUser(sourceOwnerUid)
-                ReminderScheduler.rescheduleAllReminders(getApplication(), restoredLeads)
-                sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
+                sourceLeads.forEach { runCatching { ReminderScheduler.cancelReminder(getApplication(), sourceOwnerUid, it.id) } }
+                if (FirebaseAuth.getInstance().currentUser?.uid == newGuestOwnerUid) {
+                    if (restoredLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), restoredLeads) }
+                    if (sharedPrefs.getString(preservedGuestOwnerKey, null) == sourceOwnerUid) sharedPrefs.edit().remove(preservedGuestOwnerKey).apply()
+                }
 
                 withContext(Dispatchers.Main) {
-                    onComplete?.invoke(true, "Restored ${restoredLeads.size} guest lead${if (restoredLeads.size == 1) "" else "s"} on this device.")
+                    if (FirebaseAuth.getInstance().currentUser?.uid != newGuestOwnerUid) onComplete?.invoke(false, text(R.string.crm_guest_changed))
+                    else if (sourceLeads.isEmpty()) onComplete?.invoke(true, text(R.string.crm_guest_ready))
+                    else onComplete?.invoke(true, text(R.string.crm_guest_restore_done, sourceLeads.size, restoredLeads.size, sourceLeads.size - restoredLeads.size))
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("GuestDataTransfer", "Failed to restore preserved guest data", e)
+                com.example.util.SafeDiagnostics.e("GuestDataTransfer", "Failed to restore preserved guest data", e)
                 withContext(Dispatchers.Main) {
-                    onComplete?.invoke(false, e.localizedMessage ?: "Failed to restore guest data.")
+                    onComplete?.invoke(false, text(R.string.crm_guest_restore_failed))
                 }
             }
         }
@@ -588,87 +688,97 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     private val _showCloudRestoreDialog = MutableStateFlow(false)
     val showCloudRestoreDialog = _showCloudRestoreDialog.asStateFlow()
 
-    private val _lastSyncTime = MutableStateFlow<String?>(sharedPrefs.getString("cloud_last_sync_time", null))
+    private val initialCloudOwner = FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous }?.uid
+    private val _lastSyncTime = MutableStateFlow<String?>(initialCloudOwner?.let { sharedPrefs.getString("cloud_last_sync_time_$it", null) })
     val lastSyncTime = _lastSyncTime.asStateFlow()
 
-    private val _totalCloudCustomers = MutableStateFlow<Int?>(if (sharedPrefs.contains("cloud_total_customers")) sharedPrefs.getInt("cloud_total_customers", 0) else null)
+    private val _totalCloudCustomers = MutableStateFlow<Int?>(initialCloudOwner?.let { uid ->
+        val key = "cloud_total_customers_$uid"
+        if (sharedPrefs.contains(key)) sharedPrefs.getInt(key, 0) else null
+    })
     val totalCloudCustomers = _totalCloudCustomers.asStateFlow()
 
+    private fun loadCloudStateForOwner(uid: String) {
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user == null || user.isAnonymous || user.uid != uid) return
+        _lastSyncTime.value = sharedPrefs.getString("cloud_last_sync_time_$uid", null)
+        val key = "cloud_total_customers_$uid"
+        _totalCloudCustomers.value = if (sharedPrefs.contains(key)) sharedPrefs.getInt(key, 0) else null
+    }
+
     fun setLastSyncTime(time: String?) {
-        if (time != null) {
-            sharedPrefs.edit().putString("cloud_last_sync_time", time).apply()
-        } else {
-            sharedPrefs.edit().remove("cloud_last_sync_time").apply()
-        }
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user == null || user.isAnonymous || user.uid.isBlank()) return
+        val key = "cloud_last_sync_time_${user.uid}"
+        if (time != null) sharedPrefs.edit().putString(key, time).apply() else sharedPrefs.edit().remove(key).apply()
         _lastSyncTime.value = time
     }
 
     fun setTotalCloudCustomers(count: Int?) {
-        if (count != null) {
-            sharedPrefs.edit().putInt("cloud_total_customers", count).apply()
-        } else {
-            sharedPrefs.edit().remove("cloud_total_customers").apply()
-        }
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user == null || user.isAnonymous || user.uid.isBlank()) return
+        val key = "cloud_total_customers_${user.uid}"
+        if (count != null) sharedPrefs.edit().putInt(key, count).apply() else sharedPrefs.edit().remove(key).apply()
         _totalCloudCustomers.value = count
     }
 
     fun backupAllToCloud(onComplete: (Boolean, String) -> Unit) {
         val currentUser = FirebaseAuth.getInstance().currentUser
         if (currentUser == null || currentUser.isAnonymous || currentUser.uid.isBlank()) {
-            onComplete(false, "Cloud backup is available for authenticated non-anonymous users only.")
+            onComplete(false, text(R.string.crm_cloud_auth))
             return
         }
         val uid = currentUser.uid
         val syncRepo = com.example.sync.SyncRuntimeFactory.getSyncRepository(getApplication())
 
         viewModelScope.launch(Dispatchers.IO) {
-            val leads = database.leadDao.getAllLeadsList(uid)
-            if (leads.isEmpty()) {
+            try {
+                require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                val leads = database.leadDao.getAllLeadsList(uid).filter(com.example.sync.DraftSyncPolicy::canSync)
+                val pending = database.syncDao.getPendingCount(uid)
+                if (leads.isEmpty() && pending == 0) {
+                    withContext(Dispatchers.Main) { onComplete(true, text(R.string.crm_cloud_empty)) }
+                    return@launch
+                }
+
+                for (lead in leads) {
+                    require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                    val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, uid)
+                    val pending = database.syncDao.getPendingMutationsForEntity(uid, "LEAD", lead.id)
+                    if (meta == null || pending.isEmpty()) {
+                        leadSyncMutationCoordinator.upsertLead(lead, com.example.sync.LeadWriteOrigin.LOCAL_USER)
+                    }
+                }
+
+                require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                val result = syncRepo.sync(com.example.sync.model.SyncTrigger.MANUAL, uid)
                 withContext(Dispatchers.Main) {
-                    onComplete(true, "No leads to backup.")
-                }
-                return@launch
-            }
-
-            for (lead in leads) {
-                val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, uid)
-                val pending = database.syncDao.getPendingMutationsForEntity(uid, "LEAD", lead.id)
-                if (meta == null || pending.isEmpty()) {
-                    leadSyncMutationCoordinator.upsertLead(lead, com.example.sync.LeadWriteOrigin.LOCAL_USER)
-                }
-            }
-
-            val result = syncRepo.sync(com.example.sync.model.SyncTrigger.MANUAL, uid)
-            withContext(Dispatchers.Main) {
-                when (result) {
-                    is com.example.sync.model.SyncRunResult.Success -> {
-                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
-                        val nowStr = sdf.format(java.util.Date())
-                        setLastSyncTime(nowStr)
-                        queryCloudBackupStatus { _, _, count ->
-                            setTotalCloudCustomers(count ?: leads.size)
+                    if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_failed)); return@withContext }
+                    when (result) {
+                        is com.example.sync.model.SyncRunResult.Success -> {
+                            if (result.summary.conflicts > 0 || result.summary.pendingRemaining > 0) {
+                                onComplete(false, text(R.string.crm_cloud_partial))
+                                return@withContext
+                            }
+                            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                            setLastSyncTime(sdf.format(java.util.Date()))
+                            queryCloudBackupStatus { success, _, count ->
+                                if (FirebaseAuth.getInstance().currentUser?.uid == uid) setTotalCloudCustomers(if (success) count else null)
+                            }
+                            onComplete(true, text(R.string.crm_cloud_uploaded, result.summary.pushed))
                         }
-                        onComplete(true, "Successfully uploaded ${result.summary.pushed} leads to cloud.")
-                    }
-                    is com.example.sync.model.SyncRunResult.Partial -> {
-                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
-                        val nowStr = sdf.format(java.util.Date())
-                        setLastSyncTime(nowStr)
-                        onComplete(true, "Backup completed with warnings: ${result.message}")
-                    }
-                    is com.example.sync.model.SyncRunResult.AuthRequired -> {
-                        onComplete(false, "Backup failed: ${result.message}")
-                    }
-                    is com.example.sync.model.SyncRunResult.AutomaticSyncDisabled -> {
-                        onComplete(false, "Backup failed: ${result.message}")
-                    }
-                    is com.example.sync.model.SyncRunResult.RetryableFailure -> {
-                        onComplete(false, "Backup failed: ${result.message}")
-                    }
-                    is com.example.sync.model.SyncRunResult.PermanentFailure -> {
-                        onComplete(false, "Backup failed: ${result.message}")
+                        is com.example.sync.model.SyncRunResult.Partial -> onComplete(false, text(R.string.crm_cloud_partial))
+                        is com.example.sync.model.SyncRunResult.AuthRequired,
+                        is com.example.sync.model.SyncRunResult.AutomaticSyncDisabled,
+                        is com.example.sync.model.SyncRunResult.RetryableFailure,
+                        is com.example.sync.model.SyncRunResult.PermanentFailure -> onComplete(false, text(R.string.crm_cloud_failed))
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Cloud backup failed", e)
+                withContext(Dispatchers.Main) { onComplete(false, text(R.string.crm_cloud_failed)) }
             }
         }
     }
@@ -676,7 +786,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     fun deleteCloudBackup(onComplete: (Boolean, String) -> Unit) {
         val currentUser = FirebaseAuth.getInstance().currentUser
         if (currentUser == null || currentUser.isAnonymous || currentUser.uid.isBlank()) {
-            onComplete(false, "Authenticated non-anonymous user required.")
+            onComplete(false, text(R.string.crm_cloud_auth))
             return
         }
         val uid = currentUser.uid
@@ -688,49 +798,68 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 val userDocument = db.collection("users").document(uid)
                 val leadsCollection = userDocument.collection("leads")
 
-                // Step 1: Delete all documents in cloud leads collection from Firestore
+                // Explicit cloud backup deletion never removes legacy cloud drafts; preserve them for owner review.
+                var lastId: String? = null
+                var preservedDrafts = 0
                 while (true) {
-                    val snapshot = com.google.android.gms.tasks.Tasks.await(
-                        leadsCollection.limit(400).get(com.google.firebase.firestore.Source.SERVER)
-                    )
+                    require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                    val base = leadsCollection.orderBy(com.google.firebase.firestore.FieldPath.documentId()).limit(400)
+                    val query = if (lastId == null) base else base.startAfter(lastId)
+                    val snapshot = com.google.android.gms.tasks.Tasks.await(query.get(com.google.firebase.firestore.Source.SERVER))
                     if (snapshot.isEmpty) break
+                    if (snapshot.documents.any { !com.example.sync.remote.RemoteLeadMapper.ownerMatches(it.data, uid) }) {
+                        withContext(Dispatchers.Main) { onComplete(false, text(R.string.crm_cloud_delete_failed)) }
+                        return@launch
+                    }
                     val batch = db.batch()
-                    snapshot.documents.forEach { doc -> batch.delete(doc.reference) }
-                    com.google.android.gms.tasks.Tasks.await(batch.commit())
-                    com.google.android.gms.tasks.Tasks.await(db.waitForPendingWrites())
+                    var hasDeletes = false
+                    snapshot.documents.forEach { doc ->
+                        val isDraft = com.example.sync.remote.RemoteLeadMapper.mapToRemoteLeadRecord(doc.id, doc.data).isDraft
+                        if (isDraft) preservedDrafts++ else { batch.delete(doc.reference); hasDeletes = true }
+                    }
+                    if (hasDeletes) {
+                        require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                        com.google.android.gms.tasks.Tasks.await(batch.commit())
+                        com.google.android.gms.tasks.Tasks.await(db.waitForPendingWrites())
+                    }
+                    lastId = snapshot.documents.last().id
+                    if (snapshot.size() < 400) break
                 }
 
-                // Step 2: Delete parent user document if present
-                com.google.android.gms.tasks.Tasks.await(userDocument.delete())
-                com.google.android.gms.tasks.Tasks.await(db.waitForPendingWrites())
+                require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                // The user document is not a CRM backup; preserve account metadata and legacy markers.
 
-                // Step 3: Clear local sync outbox, conflicts, and checkpoint so local leads are not automatically re-uploaded
-                database.syncDao.clearOutboxForUser(uid)
-                database.syncDao.clearConflictsForUser(uid)
-                database.syncDao.clearCheckpointByScope("leads:$uid")
-
-                // Step 4: Mark local lead metadata as SYNCED without deleting any local leads
-                val localLeads = database.leadDao.getAllLeadsList(uid)
-                val now = System.currentTimeMillis()
-                for (lead in localLeads) {
-                    database.leadSyncMetadataDao.markSynced(lead.id, uid, now)
+                // Clear normal sync state, but keep quarantined local drafts and their metadata.
+                database.withTransaction {
+                    require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                    database.syncDao.clearOutboxExceptLocalDrafts(uid)
+                    database.syncDao.clearConflictsForUser(uid)
+                    database.syncDao.clearCheckpointByScope("leads:$uid")
+                    val localLeads = database.leadDao.getAllLeadsList(uid)
+                    val now = System.currentTimeMillis()
+                    for (lead in localLeads.filterNot { it.isDraft }) {
+                        database.leadSyncMetadataDao.markSynced(lead.id, uid, now)
+                    }
+                    database.leadSyncMetadataDao.markLocalDrafts(uid)
+                    require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
                 }
 
                 // Step 5: Reset sync preferences timestamps and error status
-                syncPrefs.setLastSuccessfulSyncAt(0L)
-                syncPrefs.setLastSyncAttemptAt(0L)
-                syncPrefs.setLastSyncError(null)
+                syncPrefs.setLastSuccessfulSyncAt(0L, uid)
+                syncPrefs.setLastSyncAttemptAt(0L, uid)
+                syncPrefs.setLastSyncError(null, uid)
 
                 withContext(Dispatchers.Main) {
+                    if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_delete_failed)); return@withContext }
                     setLastSyncTime(null)
                     setTotalCloudCustomers(0)
                     queryCloudBackupStatus { _, _, _ -> }
-                    onComplete(true, "Cloud backup data has been permanently deleted.")
+                    onComplete(true, if (preservedDrafts == 0) text(R.string.crm_cloud_deleted) else text(R.string.crm_cloud_deleted_drafts, preservedDrafts))
                 }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    onComplete(false, "Failed to delete cloud backup: ${e.localizedMessage}")
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) { onComplete(false, text(R.string.crm_cloud_delete_failed)) }
             }
         }
     }
@@ -738,86 +867,91 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     fun queryCloudBackupStatus(onComplete: (Boolean, String, Int?) -> Unit) {
         val currentUser = FirebaseAuth.getInstance().currentUser
         if (currentUser == null || currentUser.isAnonymous || currentUser.uid.isBlank()) {
-            onComplete(false, "Authenticated non-anonymous user required.", null)
+            onComplete(false, text(R.string.crm_cloud_auth), null)
             return
         }
         val uid = currentUser.uid
         val db = FirebaseFirestore.getInstance()
         db.collection("users").document(uid).collection("leads")
-            .get()
+            .get(com.google.firebase.firestore.Source.SERVER)
             .addOnSuccessListener { querySnapshot ->
+                if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_query_failed), null); return@addOnSuccessListener }
                 if (querySnapshot != null && !querySnapshot.isEmpty) {
-                    val count = querySnapshot.size()
+                    val count = querySnapshot.documents.count { doc ->
+                        try { cloudLead(doc.id, doc.data, uid) != null } catch (_: Exception) { false }
+                    }
                     setTotalCloudCustomers(count)
-                    onComplete(true, "Found $count cloud customers.", count)
+                    val drafts = querySnapshot.documents.count { doc -> com.example.sync.remote.RemoteLeadMapper.mapToRemoteLeadRecord(doc.id, doc.data).isDraft }
+                    onComplete(true, if (count == 0 && drafts > 0) text(R.string.crm_cloud_drafts_only) else if (count == 0) text(R.string.crm_cloud_not_found) else if (drafts > 0) text(R.string.crm_cloud_found_drafts, count, drafts) else text(R.string.crm_cloud_found, count), count)
                 } else {
                     setTotalCloudCustomers(0)
-                    onComplete(true, "No cloud backup found.", 0)
+                    onComplete(true, text(R.string.crm_cloud_not_found), 0)
                 }
             }
-            .addOnFailureListener { e ->
-                onComplete(false, "Failed to query cloud backup: ${e.localizedMessage}", null)
+            .addOnFailureListener { _ ->
+                if (FirebaseAuth.getInstance().currentUser?.uid == uid) setTotalCloudCustomers(null)
+                onComplete(false, text(R.string.crm_cloud_query_failed), null)
             }
+    }
+
+    private fun cloudLead(docId: String, data: Map<String, Any?>?, ownerUid: String): com.example.sync.model.RemoteLeadRecord? =
+        if (ownerUid.isBlank()) null else com.example.sync.remote.RemoteLeadMapper.restorableRecord(docId, data, ownerUid)
+
+    private suspend fun restoreCloudLeads(ownerUid: String, records: List<com.example.sync.model.RemoteLeadRecord>): List<LeadEntity> = database.withTransaction {
+        val active = FirebaseAuth.getInstance().currentUser
+        require(active != null && !active.isAnonymous && active.uid == ownerUid) { "The active account changed" }
+        val mobiles = database.leadDao.getAllLeadsList(ownerUid).filterNot { it.isDraft }.sortedByDescending { it.id }
+            .associateBy { com.example.leads.domain.LeadValidator.normalizeMobile(it.mobile) }.toMutableMap()
+        val eligible = mutableListOf<LeadEntity>()
+        val remoteById = mutableMapOf<String, com.example.sync.model.RemoteLeadRecord>()
+        for (record in records.sortedBy { it.id }) {
+            if (!com.example.sync.DraftSyncPolicy.canRestoreRemote(record.isDraft, record.deleted)) continue
+            val lead = com.example.sync.remote.RemoteLeadMapper.remoteRecordToLeadEntity(record, ownerUid)
+            val local = database.leadDao.getLeadById(lead.id, ownerUid)
+            val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, ownerUid)
+            val pending = database.syncDao.getPendingMutationsForEntity(ownerUid, "LEAD", lead.id)
+            if (local?.isDraft == true || meta?.deleted == true || pending.any { it.operation == "DELETE" || it.operation == "UPSERT" } || meta?.syncState == "PENDING") continue
+            if (local != null && local != lead && (local.timestamp > lead.timestamp || local.notesUpdatedAt > lead.notesUpdatedAt || local.reminderUpdatedAt > lead.reminderUpdatedAt)) continue
+            if (local != null && local != lead && lead.timestamp == 0L && local.timestamp > 0L) continue
+            val mobile = com.example.leads.domain.LeadValidator.normalizeMobile(lead.mobile)
+            val matching = mobiles[mobile]
+            if (matching != null && matching.id != lead.id) continue
+            mobiles[mobile] = lead
+            eligible.add(lead)
+            remoteById[lead.id] = record
+        }
+        if (eligible.isNotEmpty()) repository.insertLeads(eligible, com.example.sync.LeadWriteOrigin.REMOTE_RESTORE)
+        for (lead in eligible) {
+            val record = remoteById.getValue(lead.id)
+            val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, ownerUid) ?: continue
+            val remoteTime = record.updatedAt.takeIf { it > 0L } ?: record.timestamp.takeIf { it > 0L }
+            database.leadSyncMetadataDao.insertOrUpdate(meta.copy(
+                localUpdatedAt = remoteTime ?: meta.localUpdatedAt,
+                remoteUpdatedAt = remoteTime ?: meta.remoteUpdatedAt,
+                serverVersion = record.serverVersion,
+                originDeviceId = record.deviceId.ifBlank { meta.originDeviceId }
+            ))
+        }
+        val after = FirebaseAuth.getInstance().currentUser
+        require(after != null && !after.isAnonymous && after.uid == ownerUid) { "The active account changed" }
+        eligible
     }
 
     fun manualRestoreFromCloud(onComplete: (Boolean, String) -> Unit) {
         val currentUser = FirebaseAuth.getInstance().currentUser
         if (currentUser == null || currentUser.isAnonymous || currentUser.uid.isBlank()) {
-            onComplete(false, "Authenticated non-anonymous user required.")
+            onComplete(false, text(R.string.crm_cloud_auth))
             return
         }
         val uid = currentUser.uid
         val db = FirebaseFirestore.getInstance()
         db.collection("users").document(uid).collection("leads")
-            .get()
+            .get(com.google.firebase.firestore.Source.SERVER)
             .addOnSuccessListener { querySnapshot ->
+                if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_restore_aborted)); return@addOnSuccessListener }
                 if (querySnapshot != null && !querySnapshot.isEmpty) {
-                    val leads = mutableListOf<LeadEntity>()
-                    for (doc in querySnapshot.documents) {
-                        try {
-                            val id = doc.getString("id") ?: doc.id
-                            val name = doc.getString("name") ?: ""
-                            val mobile = doc.getString("mobile") ?: ""
-                            val diseases = doc.getString("diseases") ?: "[]"
-                            val otherDisease = doc.getString("otherDisease") ?: ""
-                            val relation = doc.getString("relation") ?: ""
-                            val otherRelation = doc.getString("otherRelation") ?: ""
-                            val status = doc.getString("status") ?: "Pending"
-                            val reminderDate = doc.getString("reminderDate") ?: ""
-                            val reminderTime = doc.getString("reminderTime") ?: ""
-                            val reminderNote = doc.getString("reminderNote") ?: ""
-                            val reminderStatus = doc.getString("reminderStatus") ?: "Pending"
-                            val reminderRepeat = doc.getString("reminderRepeat") ?: "none"
-                            val notes = doc.getString("notes") ?: ""
-                            val archived = doc.getBoolean("archived") ?: false
-                            val lastCall = doc.getString("lastCall")
-                            val timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
-
-                            leads.add(
-                                LeadEntity(
-                                    id = id,
-                                    name = name,
-                                    mobile = mobile,
-                                    diseases = diseases,
-                                    otherDisease = otherDisease,
-                                    relation = relation,
-                                    otherRelation = otherRelation,
-                                    status = status,
-                                    reminderDate = reminderDate,
-                                    reminderTime = reminderTime,
-                                    reminderNote = reminderNote,
-                                    reminderStatus = reminderStatus,
-                                    reminderRepeat = reminderRepeat,
-                                    notes = notes,
-                                    archived = archived,
-                                    lastCall = lastCall,
-                                    timestamp = timestamp,
-                                    ownerUid = uid
-                                )
-                            )
-                        } catch (e: Exception) {
-                            android.util.Log.e("FirestoreSync", "Error parsing doc ${doc.id}", e)
-                        }
+                    val leads = querySnapshot.documents.mapNotNull { doc ->
+                        try { cloudLead(doc.id, doc.data, uid) } catch (_: Exception) { null }
                     }
                     if (leads.isNotEmpty()) {
                         viewModelScope.launch(Dispatchers.IO) {
@@ -825,47 +959,44 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                                 val activeUser = FirebaseAuth.getInstance().currentUser
                                 if (activeUser == null || activeUser.isAnonymous || activeUser.uid != uid) {
                                     withContext(Dispatchers.Main) {
-                                        onComplete(false, "Restore aborted due to user sign-out or account change.")
+                                        onComplete(false, text(R.string.crm_cloud_restore_aborted))
                                     }
                                     return@launch
                                 }
-                                val filteredLeads = leads.filterNot { lead ->
-                                    val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, uid)
-                                    val pending = database.syncDao.getPendingMutationsForEntity(uid, "LEAD", lead.id)
-                                    (meta != null && meta.deleted) || pending.any { it.operation == "DELETE" }
-                                }
-                                if (filteredLeads.isNotEmpty()) {
-                                    repository.insertLeads(filteredLeads, com.example.sync.LeadWriteOrigin.REMOTE_RESTORE)
-                                    ReminderScheduler.rescheduleAllReminders(getApplication(), filteredLeads)
-                                }
+                                val filteredLeads = restoreCloudLeads(uid, leads)
+                                if (filteredLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), filteredLeads) }
                                 withContext(Dispatchers.Main) {
+                                    if (FirebaseAuth.getInstance().currentUser?.uid != uid) { onComplete(false, text(R.string.crm_cloud_restore_aborted)); return@withContext }
                                     _showCloudRestoreDialog.value = false
                                     pendingCloudLeads = emptyList()
                                     hasCheckedCloudBackupForUser = uid
                                     sharedPrefs.edit().putBoolean("cloud_restore_completed_$uid", true).apply()
-                                    onComplete(true, "Successfully restored ${filteredLeads.size} records from cloud backup.")
+                                    val skipped = leads.size - filteredLeads.size
+                                    onComplete(true, text(R.string.crm_cloud_restore_done, filteredLeads.size, skipped))
                                 }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
                             } catch (e: Exception) {
-                                android.util.Log.e("FirestoreSync", "Failed to insert restored leads", e)
+                                com.example.util.SafeDiagnostics.e("FirestoreSync", "Failed to insert restored leads", e)
                                 withContext(Dispatchers.Main) {
-                                    onComplete(false, "Failed to restore cloud records: ${e.localizedMessage}")
+                                    onComplete(false, text(R.string.crm_cloud_restore_failed))
                                 }
                             }
                         }
                     } else {
-                        onComplete(false, "No cloud backup found.")
+                        onComplete(false, text(R.string.crm_cloud_not_found))
                     }
                 } else {
-                    onComplete(false, "No cloud backup found.")
+                    onComplete(false, text(R.string.crm_cloud_not_found))
                 }
             }
-            .addOnFailureListener { e ->
-                onComplete(false, "Failed to read cloud backup: ${e.localizedMessage}")
+            .addOnFailureListener { _ ->
+                onComplete(false, text(R.string.crm_cloud_read_failed))
             }
     }
 
     private var hasCheckedCloudBackupForUser: String? = null
-    private var pendingCloudLeads: List<LeadEntity> = emptyList()
+    private var pendingCloudLeads: List<com.example.sync.model.RemoteLeadRecord> = emptyList()
     private var lastUserId: String? = null
 
     fun checkForCloudBackup(userId: String) {
@@ -882,55 +1013,12 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         
         val db = FirebaseFirestore.getInstance()
         db.collection("users").document(userId).collection("leads")
-            .get()
+            .get(com.google.firebase.firestore.Source.SERVER)
             .addOnSuccessListener { querySnapshot ->
+                if (FirebaseAuth.getInstance().currentUser?.uid != userId) return@addOnSuccessListener
                 if (querySnapshot != null && !querySnapshot.isEmpty) {
-                    val leads = mutableListOf<LeadEntity>()
-                    for (doc in querySnapshot.documents) {
-                        try {
-                            val id = doc.getString("id") ?: doc.id
-                            val name = doc.getString("name") ?: ""
-                            val mobile = doc.getString("mobile") ?: ""
-                            val diseases = doc.getString("diseases") ?: "[]"
-                            val otherDisease = doc.getString("otherDisease") ?: ""
-                            val relation = doc.getString("relation") ?: ""
-                            val otherRelation = doc.getString("otherRelation") ?: ""
-                            val status = doc.getString("status") ?: "Pending"
-                            val reminderDate = doc.getString("reminderDate") ?: ""
-                            val reminderTime = doc.getString("reminderTime") ?: ""
-                            val reminderNote = doc.getString("reminderNote") ?: ""
-                            val reminderStatus = doc.getString("reminderStatus") ?: "Pending"
-                            val reminderRepeat = doc.getString("reminderRepeat") ?: "none"
-                            val notes = doc.getString("notes") ?: ""
-                            val archived = doc.getBoolean("archived") ?: false
-                            val lastCall = doc.getString("lastCall")
-                            val timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
-
-                            leads.add(
-                                LeadEntity(
-                                    id = id,
-                                    name = name,
-                                    mobile = mobile,
-                                    diseases = diseases,
-                                    otherDisease = otherDisease,
-                                    relation = relation,
-                                    otherRelation = otherRelation,
-                                    status = status,
-                                    reminderDate = reminderDate,
-                                    reminderTime = reminderTime,
-                                    reminderNote = reminderNote,
-                                    reminderStatus = reminderStatus,
-                                    reminderRepeat = reminderRepeat,
-                                    notes = notes,
-                                    archived = archived,
-                                    lastCall = lastCall,
-                                    timestamp = timestamp,
-                                    ownerUid = userId
-                                )
-                            )
-                        } catch (e: Exception) {
-                            android.util.Log.e("FirestoreSync", "Error parsing doc ${doc.id}", e)
-                        }
+                    val leads = querySnapshot.documents.mapNotNull { doc ->
+                        try { cloudLead(doc.id, doc.data, userId) } catch (_: Exception) { null }
                     }
                     if (leads.isNotEmpty()) {
                         pendingCloudLeads = leads
@@ -938,15 +1026,15 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                         _showCloudRestoreDialog.value = true
                     } else {
                         hasCheckedCloudBackupForUser = userId
-                        android.util.Log.d("FirestoreSync", "No cloud backup found for $userId")
+                        com.example.util.SafeDiagnostics.d("FirestoreSync", "No cloud backup found for active account")
                     }
                 } else {
                     hasCheckedCloudBackupForUser = userId
-                    android.util.Log.d("FirestoreSync", "No cloud backup found for $userId")
+                    com.example.util.SafeDiagnostics.d("FirestoreSync", "No cloud backup found for active account")
                 }
             }
             .addOnFailureListener { e ->
-                android.util.Log.e("FirestoreSync", "Error checking cloud backup", e)
+                com.example.util.SafeDiagnostics.e("FirestoreSync", "Error checking cloud backup", e)
             }
     }
 
@@ -967,27 +1055,23 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                     if (activeUser == null || activeUser.isAnonymous || activeUser.uid != uid) {
                         return@launch
                     }
-                    val filteredLeads = leadsToRestore.filterNot { lead ->
-                        val meta = database.leadSyncMetadataDao.getByLeadId(lead.id, uid)
-                        val pending = database.syncDao.getPendingMutationsForEntity(uid, "LEAD", lead.id)
-                        (meta != null && meta.deleted) || pending.any { it.operation == "DELETE" }
-                    }
-                    if (filteredLeads.isNotEmpty()) {
-                        repository.insertLeads(filteredLeads, com.example.sync.LeadWriteOrigin.REMOTE_RESTORE)
-                        ReminderScheduler.rescheduleAllReminders(getApplication(), filteredLeads)
-                    }
+                    val filteredLeads = restoreCloudLeads(uid, leadsToRestore)
+                    if (filteredLeads.isNotEmpty()) runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), filteredLeads) }
                     withContext(Dispatchers.Main) {
-                        android.util.Log.d("FirestoreSync", "Cloud restore completed successfully. Restored ${filteredLeads.size} leads.")
-                        android.widget.Toast.makeText(getApplication(), getApplication<Application>().getString(R.string.vm_restore_done), android.widget.Toast.LENGTH_SHORT).show()
+                        if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                            _showCloudRestoreDialog.value = false
+                            pendingCloudLeads = emptyList()
+                            sharedPrefs.edit().putBoolean("cloud_restore_completed_$uid", true).apply()
+                            android.widget.Toast.makeText(getApplication(), getApplication<Application>().getString(R.string.vm_restore_done), android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("FirestoreSync", "Failed to insert restored leads", e)
-                } finally {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        _showCloudRestoreDialog.value = false
-                        pendingCloudLeads = emptyList()
-                        lastUserId?.let { userId ->
-                            sharedPrefs.edit().putBoolean("cloud_restore_completed_$userId", true).apply()
+                        if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                            _showCloudRestoreDialog.value = false
+                            android.widget.Toast.makeText(getApplication(), text(R.string.crm_cloud_restore_failed), android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -1000,16 +1084,17 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     fun skipCloudRestore() {
         _showCloudRestoreDialog.value = false
         pendingCloudLeads = emptyList()
-        val userId = lastUserId ?: FirebaseAuth.getInstance().currentUser?.uid
-        userId?.let { uid ->
-            hasCheckedCloudBackupForUser = uid
-            sharedPrefs.edit().putBoolean("cloud_restore_completed_$uid", true).apply()
+        val current = FirebaseAuth.getInstance().currentUser
+        val userId = current?.takeUnless { it.isAnonymous }?.uid
+        if (!userId.isNullOrBlank() && (lastUserId == null || lastUserId == userId)) {
+            hasCheckedCloudBackupForUser = userId
+            sharedPrefs.edit().putBoolean("cloud_restore_completed_$userId", true).apply()
         }
     }
 
-    fun resetCloudRestoreCheck() {
-        sharedPrefs.all.keys.filter { it.startsWith("cloud_restore_completed_") || it.startsWith("cloud_restore_handled_") }.forEach { key ->
-            sharedPrefs.edit().remove(key).apply()
+    fun resetCloudRestoreCheck(ownerUid: String? = FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous }?.uid) {
+        if (!ownerUid.isNullOrBlank()) {
+            sharedPrefs.edit().remove("cloud_restore_completed_$ownerUid").remove("cloud_restore_handled_$ownerUid").apply()
         }
         hasCheckedCloudBackupForUser = null
         pendingCloudLeads = emptyList()
@@ -1244,7 +1329,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 }
                 _callStatsFlow.value = map
             } catch (e: Exception) {
-                android.util.Log.e("CRMViewModel", "refreshCallStats failed", e)
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "refreshCallStats failed", e)
             }
         }
     }
@@ -1549,7 +1634,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
 
             message + reminderWarning
         } catch (error: Exception) {
-            "Lead save nahi ho saka: ${error.message.orEmpty()}"
+            "Lead save nahi ho saka: Please try again."
         }
     }
 
@@ -1608,7 +1693,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             }
             "✅ '${lead.name}' ka status ab $newStatus hai."
         } catch (error: Exception) {
-            "Status update nahi ho saka: ${error.message.orEmpty()}"
+            "Status update nahi ho saka: Please try again."
         }
     }
 
@@ -1831,14 +1916,14 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                         callLogged = true
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e("CRMViewModel", "AI call log insert failed", e)
+                    com.example.util.SafeDiagnostics.e("CRMViewModel", "AI call log insert failed", e)
                 }
             }
             "✅ '${updated.name}' update ho gaya." +
                 (if (callOutcome.isNotEmpty()) if (callLogged) " Call history me bhi log ho gayi." else "" else "") +
                 warnings.joinToString(" ")
         } catch (error: Exception) {
-            "Update nahi ho saka: ${error.message.orEmpty()}"
+            "Update nahi ho saka: Please try again."
         }
     }
 
@@ -1953,7 +2038,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 }
                 done++
             } catch (e: Exception) {
-                android.util.Log.e("CRMViewModel", "Bulk apply failed for lead ${lead.id}", e)
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Bulk apply failed for a lead", e)
                 failed++
             }
         }
@@ -2017,7 +2102,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             )
             "📦 '${lead.name}' archived me chala gaya. Permanent delete sirf 'archived se bhi delete karo' se hoga; wapas chahiye ho to Leads tab me Archived chip se restore karo."
         } catch (error: Exception) {
-            "Archive nahi ho saka: ${error.message.orEmpty()}"
+            "Archive nahi ho saka: Please try again."
         }
     }
 
@@ -2050,7 +2135,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 )
                 "📦 '$(lead.name)' abhi archived nahi tha, isliye permanent delete ki jagah archived kar diya. Wapas chahiye ho to Leads tab me Archived chip se restore karo."
             } catch (error: Exception) {
-                "Archive nahi ho saka: ${error.message.orEmpty()}"
+                "Archive nahi ho saka: Please try again."
             }
         }
 
@@ -2061,7 +2146,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 try {
                     AppDatabase.getDatabase(getApplication()).callLogDao.deleteForLead(logUid, lead.id)
                 } catch (e: Exception) {
-                    android.util.Log.e("CRMViewModel", "AI delete: call log cleanup failed", e)
+                    com.example.util.SafeDiagnostics.e("CRMViewModel", "AI delete: call log cleanup failed", e)
                 }
             }
             com.example.audio.ReminderScheduler.cancelReminder(
@@ -2072,7 +2157,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             }
             "🗑️ '${lead.name}' hamesha ke liye delete ho gaya."
         } catch (error: Exception) {
-            "Delete nahi ho saka: ${error.message.orEmpty()}"
+            "Delete nahi ho saka: Please try again."
         }
     }
 
@@ -2162,7 +2247,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             try {
                 AppDatabase.getDatabase(getApplication()).callLogDao.deleteForLead(uid, lead.id)
             } catch (e: Exception) {
-                android.util.Log.e("CRMViewModel", "deleteLead: call log cleanup failed", e)
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "deleteLead: call log cleanup failed", e)
             }
             ReminderScheduler.cancelReminder(getApplication(), uid, lead.id)
             if (ringingLead.value?.id == lead.id) {
@@ -2224,7 +2309,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 }
                 onLogged?.invoke()
             } catch (e: Exception) {
-                android.util.Log.e("CRMViewModel", "logCall failed for lead ${lead.id}", e)
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Call log operation failed", e)
             }
         }
     }
@@ -2238,18 +2323,18 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             if (uid.isBlank()) return emptyList()
             AppDatabase.getDatabase(getApplication()).callLogDao.getLogsForLead(uid, leadId)
         } catch (e: Exception) {
-            android.util.Log.e("CRMViewModel", "loadCallLogs failed", e)
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "loadCallLogs failed", e)
             emptyList()
         }
     }
 
     fun reactivateReminder(leadId: String, newDate: String, newTime: String): Boolean {
-        android.util.Log.d("DUPLICATE_REMINDER_CHECK", "Checking duplicate reminder in reactivateReminder for leadId: $leadId, date: $newDate, time: $newTime")
+        com.example.util.SafeDiagnostics.d("DUPLICATE_REMINDER_CHECK", "Checking duplicate reminder")
         if (hasDuplicateReminder(leadId, newDate, newTime)) {
-            android.util.Log.d("DUPLICATE_REMINDER_BLOCKED", "Reactivation blocked due to duplicate reminder at $newDate $newTime")
+            com.example.util.SafeDiagnostics.d("DUPLICATE_REMINDER_BLOCKED", "Reactivation blocked due to duplicate reminder")
             return false
         }
-        android.util.Log.d("DUPLICATE_REMINDER_ALLOWED", "Reactivation allowed for leadId: $leadId, no blocking duplicate reminder.")
+        com.example.util.SafeDiagnostics.d("DUPLICATE_REMINDER_ALLOWED", "Reactivation allowed; no blocking duplicate reminder")
 
         viewModelScope.launch {
             val list = allLeadsList.value
@@ -2270,39 +2355,47 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun resetAllData(onResult: ((Boolean, String) -> Unit)? = null) {
-        val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: return
-        if (uid.isBlank()) return
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            onResult?.invoke(false, getApplication<Application>().getString(R.string.backup_error_account))
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val pendingOutboxCount = database.syncDao.getUnsyncedOutboxCount(uid)
-            val unresolvedConflictCount = database.syncDao.countUnresolvedConflicts(uid)
-            val pendingMetadataItems = database.leadSyncMetadataDao.getPendingSyncItems(uid)
-
-            if (pendingOutboxCount > 0 || unresolvedConflictCount > 0 || pendingMetadataItems.isNotEmpty()) {
-                val msg = "Local data cannot be cleared while cloud changes are pending. Sync or resolve them first."
-                withContext(Dispatchers.Main) {
-                    onResult?.invoke(false, msg)
-                }
-                return@launch
-            }
-
-            val userLeads = repository.getAllLeadsList(uid)
-            for (lead in userLeads) {
-                ReminderScheduler.cancelReminder(getApplication(), uid, lead.id)
-            }
-            ReminderScheduler.cancelAllRemindersForUser(getApplication(), uid)
-            repository.clearLeadsForUser(uid)
             try {
-                database.callLogDao.deleteForOwner(uid)
+                val (blocked, userLeads) = database.withTransaction {
+                    require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                    val pendingOutboxCount = database.syncDao.getUnsyncedOutboxCount(uid)
+                    val unresolvedConflictCount = database.syncDao.countUnresolvedConflicts(uid)
+                    val pendingMetadataItems = database.leadSyncMetadataDao.getPendingSyncItems(uid)
+                    if (pendingOutboxCount > 0 || unresolvedConflictCount > 0 || pendingMetadataItems.isNotEmpty()) return@withTransaction true to emptyList<LeadEntity>()
+                    val leads = repository.getAllLeadsList(uid)
+                    database.callLogDao.deleteForOwner(uid)
+                    database.aiChatDao.clearMessagesForUser(uid)
+                    database.aiChatDao.clearSessionsForUser(uid)
+                    database.leadDao.clearLeadsForUser(uid)
+                    require(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed" }
+                    false to leads
+                }
+                if (blocked) {
+                    withContext(Dispatchers.Main) {
+                        onResult?.invoke(false, getApplication<Application>().getString(if (FirebaseAuth.getInstance().currentUser?.uid == uid) R.string.settings_local_pending else R.string.backup_error_account))
+                    }
+                    return@launch
+                }
+                userLeads.forEach { ReminderScheduler.cancelReminder(getApplication(), uid, it.id) }
+                withContext(Dispatchers.Main) {
+                    if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                        dismissActiveAlarm()
+                        triggeredOverdueIds.clear()
+                        setActiveSession(null)
+                        onResult?.invoke(true, getApplication<Application>().getString(R.string.settings_local_reset_success))
+                    } else onResult?.invoke(false, getApplication<Application>().getString(R.string.backup_error_account))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("CRMViewModel", "Wipe: call log cleanup failed", e)
-            }
-            aiChatRepository.clearChatHistoryForUser(uid)
-
-            withContext(Dispatchers.Main) {
-                dismissActiveAlarm()
-                triggeredOverdueIds.clear()
-                setActiveSession(null)
-                onResult?.invoke(true, "All local client records and AI chats have been wiped successfully.")
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Local cleanup failed", e)
+                withContext(Dispatchers.Main) { onResult?.invoke(false, getApplication<Application>().getString(R.string.settings_local_reset_failed)) }
             }
         }
     }
@@ -2338,7 +2431,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun updateExactAlarmStatus() {
-        android.util.Log.d("EXACT_ALARM_CHECK", "Checking exact alarm permission status")
+        com.example.util.SafeDiagnostics.d("EXACT_ALARM_CHECK", "Checking exact alarm permission status")
         val isGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             val alarmManager = getApplication<Application>().getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
             alarmManager?.canScheduleExactAlarms() == true
@@ -2347,11 +2440,11 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         }
         isExactAlarmGrantedState.value = isGranted
         if (isGranted) {
-            android.util.Log.d("EXACT_ALARM_GRANTED", "Exact alarm permission is granted")
+            com.example.util.SafeDiagnostics.d("EXACT_ALARM_GRANTED", "Exact alarm permission is granted")
         } else {
-            android.util.Log.d("EXACT_ALARM_DENIED", "Exact alarm permission is denied")
+            com.example.util.SafeDiagnostics.d("EXACT_ALARM_DENIED", "Exact alarm permission is denied")
         }
-        android.util.Log.d("EXACT_ALARM_STATUS_UPDATED", "Exact alarm permission status updated")
+        com.example.util.SafeDiagnostics.d("EXACT_ALARM_STATUS_UPDATED", "Exact alarm permission status updated")
     }
 
     fun triggerExactAlarmPrompt() {
@@ -2398,7 +2491,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 .apply()
             true
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Operation failed", e)
             false
         }
     }
@@ -2417,7 +2510,7 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun playAlarmSound(soundName: String, volumeLevel: String, loop: Boolean) {
-        android.util.Log.d("CRMViewModel", "playAlarmSound called: soundName=$soundName, volumeLevel=$volumeLevel, loop=$loop")
+        com.example.util.SafeDiagnostics.d("CRMViewModel", "playAlarmSound called: soundName=$soundName, volumeLevel=$volumeLevel, loop=$loop")
         stopAlarmSound()
 
         val assetName = com.example.audio.AlarmSoundResolver.getSoundAssetPath(soundName)
@@ -2435,23 +2528,23 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                 prepare()
                 start()
             }
-            android.util.Log.d("CRMViewModel", "MediaPlayer playing asset ringtone: $assetName")
+            com.example.util.SafeDiagnostics.d("CRMViewModel", "MediaPlayer playing asset ringtone: $assetName")
         } catch (e: Exception) {
-            android.util.Log.e("CRMViewModel", "Failed to play asset ringtone: $assetName, falling back to legacy synthesizers.", e)
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Failed to play asset ringtone: $assetName, falling back to legacy synthesizers.", e)
             try {
                 AlarmSynthesizer.playAlarmSound(soundName, volumeLevel, loop)
             } catch (ex: Exception) {
-                android.util.Log.e("CRMViewModel", "Legacy synthesizer fallback failed too", ex)
+                com.example.util.SafeDiagnostics.e("CRMViewModel", "Legacy synthesizer fallback failed too", ex)
             }
         }
     }
 
     fun stopAlarmSound() {
-        android.util.Log.d("CRMViewModel", "stopAlarmSound called")
+        com.example.util.SafeDiagnostics.d("CRMViewModel", "stopAlarmSound called")
         try {
             AlarmSynthesizer.stopAlarmSound()
         } catch (e: Exception) {
-            android.util.Log.e("CRMViewModel", "Error in stopAlarmSound: ${e.message}", e)
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Error stopping alarm sound", e)
         }
 
         try {
@@ -2480,14 +2573,14 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         try {
             com.example.audio.AlarmService.stopService(getApplication())
         } catch (e: Exception) {
-            android.util.Log.e("CRMViewModel", "Failed to stop AlarmService in stopAlarmAndTesting", e)
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Failed to stop AlarmService in stopAlarmAndTesting", e)
         }
     }
 
     private var customMediaPlayer: android.media.MediaPlayer? = null
 
     private fun triggerSoundOutput(context: Context, isLoop: Boolean) {
-        android.util.Log.d("CRMViewModel", "triggerSoundOutput: useCustom=${alarmUseCustom.value}, isLoop=$isLoop")
+        com.example.util.SafeDiagnostics.d("CRMViewModel", "triggerSoundOutput: useCustom=${alarmUseCustom.value}, isLoop=$isLoop")
         if (alarmUseCustom.value) {
             val customPath = sharedPrefs.getString("alarm_custom_path", null)
             if (customPath != null && File(customPath).exists()) {
@@ -2506,14 +2599,14 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                         prepare()
                         start()
                     }
-                    android.util.Log.d("CRMViewModel", "MediaPlayer playing custom sound: $customPath")
+                    com.example.util.SafeDiagnostics.d("CRMViewModel", "MediaPlayer playing custom sound")
                 } catch (e: Exception) {
-                    android.util.Log.e("CRMViewModel", "MediaPlayer failed playing custom audio, falling back.", e)
+                    com.example.util.SafeDiagnostics.e("CRMViewModel", "MediaPlayer failed playing custom audio, falling back.", e)
                     // Fall back to synthesizers if media player fails to load file structures
                     playAlarmSound(alarmSound.value, alarmVolume.value, isLoop)
                 }
             } else {
-                android.util.Log.w("CRMViewModel", "Custom file path missing, falling back to synthesizers.")
+                com.example.util.SafeDiagnostics.w("CRMViewModel", "Custom file path missing, falling back to synthesizers.")
                 // Fall back if file missing
                 playAlarmSound(alarmSound.value, alarmVolume.value, isLoop)
             }
@@ -2631,179 +2724,29 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
 
     /* --- BACKUP STRATEGY: PARSING JSON NATIVELY --- */
 
-    fun exportBackupJson(): String {
-        val array = JSONArray()
-        val activeList = allLeadsList.value
-        // Device-local call history, keyed per lead and embedded in each lead
-        // object so a backup/restore round-trip keeps it.
-        val logsByLead: Map<String, List<com.example.data.database.CallLogEntity>> = try {
-            val uid = _currentUidFlow.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: ""
-            if (uid.isBlank()) {
-                emptyMap()
-            } else {
-                kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                    AppDatabase.getDatabase(getApplication()).callLogDao.getAllForOwnerUnordered(uid)
-                }.groupBy { it.leadId }
-            }
-        } catch (e: Exception) {
-            emptyMap()
-        }
-        for (lead in activeList) {
-            val obj = JSONObject().apply {
-                put("id", lead.id)
-                put("name", lead.name)
-                put("mobile", lead.mobile)
-                put("diseases", JSONArray(lead.diseases))
-                put("otherDisease", lead.otherDisease)
-                put("relation", lead.relation)
-                put("otherRelation", lead.otherRelation)
-                put("status", lead.status)
-                put("reminderDate", lead.reminderDate)
-                put("reminderTime", lead.reminderTime)
-                put("reminderNote", lead.reminderNote)
-                put("reminderStatus", lead.reminderStatus)
-                put("reminderRepeat", lead.reminderRepeat)
-                put("notes", lead.notes)
-                put("archived", lead.archived)
-                put("lastCall", lead.lastCall ?: JSONObject.NULL)
-                put("timestamp", lead.timestamp)
-                val logs = logsByLead[lead.id].orEmpty()
-                if (logs.isNotEmpty()) {
-                    val logsArray = JSONArray()
-                    logs.forEach { log ->
-                        logsArray.put(JSONObject().apply {
-                            put("callTime", log.callTime)
-                            put("outcome", log.outcome)
-                            put("note", log.note)
-                        })
-                    }
-                    put("callLogs", logsArray)
-                }
-            }
-            array.put(obj)
-        }
-        return array.toString(2)
+    private val localBackupService = com.example.data.backup.LocalBackupService(database, repository, {
+        FirebaseAuth.getInstance().currentUser?.uid
+    })
+
+    suspend fun exportBackupJson(expectedOwnerUid: String? = null): String {
+        val owner = FirebaseAuth.getInstance().currentUser?.uid ?: throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        if (expectedOwnerUid != null && expectedOwnerUid != owner) throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        return localBackupService.export(owner)
     }
 
-    fun importLeadsFromJson(jsonString: String): String {
-        return try {
-            val array = JSONArray(jsonString)
-            var added = 0
-            var skipped = 0
-
-            val currentList = allLeadsList.value
-            val listToInsert = mutableListOf<LeadEntity>()
-            val pendingCallLogs = mutableListOf<com.example.data.database.CallLogEntity>()
-
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                val name = obj.optString("name", "").trim()
-                val mobile = obj.optString("mobile", "").trim()
-                val status = obj.optString("status", "Pending")
-
-                if (name.isNotEmpty() && mobile.isNotEmpty()) {
-                    val exists = currentList.any { it.mobile == mobile } || listToInsert.any { it.mobile == mobile }
-                    if (!exists) {
-                        val diseasesArray = obj.optJSONArray("diseases")
-                        val diseasesList = mutableListOf<String>()
-                        if (diseasesArray != null) {
-                            for (j in 0 until diseasesArray.length()) {
-                                val disease = diseasesArray.optString(j, "").trim()
-                                if (disease.isNotEmpty()) {
-                                    diseasesList.add(disease)
-                                }
-                            }
-                        }
-
-                        val activeUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
-                        val lead = LeadEntity(
-                            id = UUID.randomUUID().toString() + "_" + (1000..9999).random(),
-                            name = name,
-                            mobile = mobile,
-                            diseases = JSONArray(diseasesList).toString(),
-                            otherDisease = obj.optString("otherDisease", ""),
-                            relation = obj.optString("relation", "Self"),
-                            otherRelation = obj.optString("otherRelation", ""),
-                            status = status,
-                            reminderDate = obj.optString("reminderDate", ""),
-                            reminderTime = obj.optString("reminderTime", ""),
-                            reminderNote = obj.optString("reminderNote", ""),
-                            reminderStatus = obj.optString("reminderStatus", "Pending"),
-                            reminderRepeat = when (obj.optString("reminderRepeat", "none")) {
-                                "daily", "weekly", "monthly" -> obj.optString("reminderRepeat", "none")
-                                else -> "none"
-                            },
-                            notes = obj.optString("notes", ""),
-                            archived = obj.optBoolean("archived", false),
-                            lastCall = if (obj.isNull("lastCall") || !obj.has("lastCall")) null else obj.optString("lastCall", "").takeIf { it.isNotEmpty() && it != "null" },
-                            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                            ownerUid = activeUid
-                        )
-                        listToInsert.add(lead)
-                        // Re-attach embedded call history to the new lead id.
-                        val logsArray = obj.optJSONArray("callLogs")
-                        if (logsArray != null && activeUid.isNotBlank()) {
-                            for (j in 0 until logsArray.length()) {
-                                val logObj = logsArray.optJSONObject(j) ?: continue
-                                val callTime = logObj.optString("callTime", "").trim()
-                                if (callTime.isEmpty()) continue
-                                val outcome = com.example.data.database.CallOutcomes.normalize(
-                                    logObj.optString("outcome", "")
-                                ) ?: continue
-                                pendingCallLogs.add(
-                                    com.example.data.database.CallLogEntity(
-                                        ownerUid = activeUid,
-                                        id = UUID.randomUUID().toString(),
-                                        leadId = lead.id,
-                                        callTime = callTime,
-                                        outcome = outcome,
-                                        note = logObj.optString("note", "").trim().take(200)
-                                    )
-                                )
-                            }
-                        }
-                        added++
-                    } else {
-                        skipped++
-                    }
-                }
+    suspend fun importLeadsFromJson(jsonString: String, expectedOwnerUid: String? = null): com.example.data.backup.LocalBackupService.Result {
+        val owner = FirebaseAuth.getInstance().currentUser?.uid ?: return com.example.data.backup.LocalBackupService.Result(error = com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        if (expectedOwnerUid != null && expectedOwnerUid != owner) return com.example.data.backup.LocalBackupService.Result(error = com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        val result = localBackupService.import(owner, jsonString)
+        if (result.success && result.importedLeads.isNotEmpty() && FirebaseAuth.getInstance().currentUser?.uid == owner) {
+            runCatching { ReminderScheduler.rescheduleAllReminders(getApplication(), result.importedLeads) }
+            if (result.importedLeads.any { !it.isDraft } && com.example.sync.SyncPreferences(getApplication()).isAutomaticSyncEnabled()) {
+                runCatching { com.example.sync.SyncScheduler.enqueueMutationSync(getApplication(), owner) }
             }
-
-            if (listToInsert.isNotEmpty()) {
-                viewModelScope.launch {
-                    runCatching {
-                        repository.insertLeads(listToInsert, com.example.sync.LeadWriteOrigin.LOCAL_IMPORT)
-                        if (pendingCallLogs.isNotEmpty()) {
-                            AppDatabase.getDatabase(getApplication()).callLogDao.insertAll(pendingCallLogs)
-                        }
-                        ReminderScheduler.rescheduleAllReminders(getApplication(), listToInsert)
-                    }.onSuccess {
-                        withContext(Dispatchers.Main) {
-                            android.widget.Toast.makeText(
-                                getApplication(),
-                                "Imported $added lead(s) successfully",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }.onFailure { e ->
-                        android.util.Log.e("CRMViewModel", "Failed to insert imported leads", e)
-                        withContext(Dispatchers.Main) {
-                            android.widget.Toast.makeText(
-                                getApplication(),
-                                "Failed to save imported leads: ${e.localizedMessage ?: "Database error"}",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                }
-            }
-
-            "Import Complete!\nAdded: $added records\nSkipped (Duplicates): $skipped records"
-        } catch (e: Exception) {
-            android.util.Log.e("CRMViewModel", "Error parsing import JSON payload", e)
-            "Error parsing file structure payload."
         }
+        return result
     }
 
-    fun importBackupJson(jsonString: String): String = importLeadsFromJson(jsonString)
+    suspend fun importBackupJson(jsonString: String, expectedOwnerUid: String? = null): com.example.data.backup.LocalBackupService.Result = importLeadsFromJson(jsonString, expectedOwnerUid)
+
 }

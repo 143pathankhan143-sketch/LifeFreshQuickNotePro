@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         try {
             com.google.android.play.core.splitcompat.SplitCompat.installActivity(this)
         } catch (e: Throwable) {
-            android.util.Log.w("MainActivity", "SplitCompat.installActivity failed or skipped", e)
+            com.example.util.SafeDiagnostics.w("MainActivity", "SplitCompat.installActivity failed or skipped", e)
         }
     }
 
@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { isGranted ->
-                android.util.Log.d("MainActivity", "POST_NOTIFICATIONS granted: $isGranted")
+                com.example.util.SafeDiagnostics.d("MainActivity", "POST_NOTIFICATIONS granted: $isGranted")
             }
 
             LaunchedEffect(Unit) {
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
                     try {
                         com.google.android.play.core.splitcompat.SplitCompat.installActivity(this@MainActivity)
                     } catch (e: Throwable) {
-                        android.util.Log.w("MainActivity", "SplitCompat.installActivity failed", e)
+                        com.example.util.SafeDiagnostics.w("MainActivity", "SplitCompat.installActivity failed", e)
                     }
                     this@MainActivity.recreate()
                 }
@@ -267,7 +267,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e("MainActivity", "Error handling intent for lead $leadId", e)
+                    com.example.util.SafeDiagnostics.e("MainActivity", "Error handling lead intent", e)
                 }
             }
         }
@@ -275,12 +275,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        android.util.Log.d("APP_LIFECYCLE", "App moved to foreground")
+        com.example.util.SafeDiagnostics.d("APP_LIFECYCLE", "App moved to foreground")
     }
 
     override fun onStop() {
         super.onStop()
-        android.util.Log.d("APP_LIFECYCLE", "App moved to background")
+        com.example.util.SafeDiagnostics.d("APP_LIFECYCLE", "App moved to background")
     }
 }
 
@@ -979,7 +979,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                 Button(
                     onClick = {
                         viewModel.dismissExactAlarmPrompt()
-                        android.util.Log.d("EXACT_ALARM_SETTINGS_OPENED", "User clicked Enable Exact Alarms, opening system settings")
+                        com.example.util.SafeDiagnostics.d("EXACT_ALARM_SETTINGS_OPENED", "User clicked Enable Exact Alarms, opening system settings")
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                             try {
                                 val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
@@ -991,7 +991,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
                                     val intent = android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
                                     context.startActivity(intent)
                                 } catch (ex: Exception) {
-                                    android.util.Log.e("EXACT_ALARM", "Failed to open settings", ex)
+                                    com.example.util.SafeDiagnostics.e("EXACT_ALARM", "Failed to open settings", ex)
                                 }
                             }
                         }

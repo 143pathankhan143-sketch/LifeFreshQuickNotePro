@@ -5,6 +5,7 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -26,14 +27,34 @@ class FirestoreSyncDataSource(
         val collectionRef = db.collection("users").document(uid).collection("leads")
 
         for (mutation in mutations) {
+            if (mutation.operation == "UPSERT" && (mutation.payload["isDraft"] == true || mutation.payload["draft"] == true)) {
+                results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.MALFORMED_LOCAL_MUTATION,
+                    errorMessage = "Local-only draft cannot be uploaded"))
+                continue
+            }
             val docRef = collectionRef.document(mutation.entityId)
             try {
-                val remoteSnapshot = awaitTask(docRef.get())
+                val remoteSnapshot = awaitTask(docRef.get(Source.SERVER))
                 val remoteData = remoteSnapshot.data
                 val remoteRecord = if (remoteSnapshot.exists()) {
                     RemoteLeadMapper.mapToRemoteLeadRecord(remoteSnapshot.id, remoteData)
                 } else null
 
+                if (remoteRecord?.isDraft == true) {
+                    results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.BLOCKED_REMOTE_DRAFT,
+                        errorMessage = "Legacy cloud draft preserved; owner review required before replacing it."))
+                    continue
+                }
+                if (remoteRecord != null && !RemoteLeadMapper.ownerMatches(remoteData, uid)) {
+                    results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.PERMANENT_FAILURE,
+                        errorMessage = "Remote document owner mismatch"))
+                    continue
+                }
+                if (remoteRecord != null && remoteRecord.id != mutation.entityId) {
+                    results.add(PushItemResult(mutation.mutationId, mutation.entityId, PushItemStatus.PERMANENT_FAILURE,
+                        errorMessage = "Remote document identifier mismatch"))
+                    continue
+                }
                 val remoteServerVersion = remoteRecord?.serverVersion ?: 0L
                 val baseServerVersion = mutation.serverVersion ?: 0L
 
@@ -71,15 +92,14 @@ class FirestoreSyncDataSource(
                         remoteUpdatedAt = (finalPayload["updatedAt"] as? Long) ?: nowUtc
                     )
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val classification = classifyFirestoreException(e)
-                val status = if (classification.errorClass == SyncErrorClass.AUTH ||
-                    classification.errorClass == SyncErrorClass.MALFORMED_DATA ||
-                    !classification.isRetryable
-                ) {
-                    PushItemStatus.PERMANENT_FAILURE
-                } else {
-                    PushItemStatus.RETRYABLE_FAILURE
+                val status = when {
+                    classification.errorClass == SyncErrorClass.AUTH -> PushItemStatus.AUTH_REQUIRED
+                    classification.errorClass == SyncErrorClass.MALFORMED_DATA || !classification.isRetryable -> PushItemStatus.PERMANENT_FAILURE
+                    else -> PushItemStatus.RETRYABLE_FAILURE
                 }
 
                 results.add(
@@ -116,14 +136,21 @@ class FirestoreSyncDataSource(
             query = query.startAfter(cursor)
         }
 
-        val snapshot = awaitTask(query.get())
+        val snapshot = awaitTask(query.get(Source.SERVER))
         val docs = snapshot.documents
 
         val records = mutableListOf<RemoteLeadRecord>()
         for (doc in docs) {
             try {
                 val record = RemoteLeadMapper.mapToRemoteLeadRecord(doc.id, doc.data)
-                records.add(record)
+                if (!RemoteLeadMapper.ownerMatches(doc.data, uid)) {
+                    records.add(RemoteLeadRecord(id = doc.id, name = "", mobile = "", schemaVersion = 999))
+                    continue
+                }
+                if (record.id != doc.id) {
+                    if (record.isDraft) records.add(record.copy(id = doc.id))
+                    else records.add(RemoteLeadRecord(id = doc.id, name = "", mobile = "", schemaVersion = 999))
+                } else records.add(record)
             } catch (e: Exception) {
                 // Return safe malformed fallback so single record failure doesn't crash pull
                 records.add(
@@ -197,16 +224,12 @@ class FirestoreSyncDataSource(
                 }
             }
 
-            val msg = e.localizedMessage ?: "Unknown network error"
-            val isIoOrTimeout = e is java.io.IOException ||
-                    msg.contains("timeout", ignoreCase = true) ||
-                    msg.contains("connect", ignoreCase = true) ||
-                    msg.contains("network", ignoreCase = true)
+            val isIoOrTimeout = e is java.io.IOException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException
 
             return RetryClassification(
                 isRetryable = isIoOrTimeout,
                 errorClass = if (isIoOrTimeout) SyncErrorClass.NETWORK else SyncErrorClass.UNKNOWN,
-                message = msg
+                message = if (isIoOrTimeout) "Network connection failed. Please try again." else "Sync could not complete. Please try again."
             )
         }
     }

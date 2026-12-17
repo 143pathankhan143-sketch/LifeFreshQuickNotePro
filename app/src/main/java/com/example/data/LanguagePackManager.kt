@@ -1,7 +1,7 @@
 package com.example.data
 
 import android.content.Context
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,12 +74,12 @@ object LanguagePackManager {
                             installedPacks[pack.languageCode.lowercase()] = pack
                             Log.d(TAG, "Loaded language pack: ${pack.languageCode} (${pack.displayName})")
                         }.onFailure { e ->
-                            Log.w(TAG, "Failed to parse stored pack ${file.name}: ${e.message}")
+                            Log.w(TAG, "Failed to parse stored language pack")
                             // Clean up corrupted file
                             file.delete()
                         }
                     } catch (e: Exception) {
-                        Log.e(TAG, "Error reading language pack file ${file.name}", e)
+                        Log.e(TAG, "Error reading language pack file", e)
                     }
                 }
             }
@@ -269,8 +269,8 @@ object LanguagePackManager {
                 Log.e(TAG, "Download failed for ${packMetadata.code}", e)
                 tempFile?.delete()
                 withContext(Dispatchers.Main) {
-                    updatePackStatus(packMetadata.code, LanguagePackStatus.FAILED, error = e.localizedMessage)
-                    onResult(false, e.localizedMessage ?: "Download failed.")
+                    updatePackStatus(packMetadata.code, LanguagePackStatus.FAILED, error = "Language download failed. Please try again.")
+                    onResult(false, "Download failed. Please try again.")
                 }
             } finally {
                 connection?.disconnect()

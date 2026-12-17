@@ -1,7 +1,7 @@
 package com.example.ai.chat.voice
 
 import android.content.Context
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.config.AIConfig
 import com.example.config.ReleaseFeatureFlags
 import com.example.data.AppLanguage
@@ -147,7 +147,7 @@ object GroqTtsClient {
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "speech failed: ${e.message}")
+        Log.w(TAG, "speech failed: request failed")
         null
     }
 

@@ -110,14 +110,36 @@ class RemoteLeadMapperTest {
             )
         )
 
-        val entity = RemoteLeadMapper.remoteRecordToLeadEntity(record)
+        val entity = RemoteLeadMapper.remoteRecordToLeadEntity(record, "synthetic-owner")
 
+        assertEquals("synthetic-owner", entity.ownerUid)
         assertEquals("lead_111", entity.id)
         assertEquals("Alice", entity.name)
         assertEquals("1234", entity.mobile)
         assertEquals("[\"BP\"]", entity.diseases)
         assertEquals("Pending", entity.status)
         assertEquals(1700000300000L, entity.timestamp)
+    }
+
+    @Test
+    fun restorableRecordsRejectDraftTombstoneMismatchInvalidMobileAndFutureSchema() {
+        val base = mapOf<String, Any?>("id" to "id", "name" to "Synthetic", "mobile" to "98765-43210", "schemaVersion" to 1, "serverVersion" to 7L, "updatedAt" to 123L, "reminderRepeat" to "monthly", "diseases" to listOf("A", "B"))
+        val record = RemoteLeadMapper.restorableRecord("id", base)!!
+        assertEquals("9876543210", record.mobile)
+        assertEquals(7L, record.serverVersion)
+        assertEquals(123L, record.updatedAt)
+        assertEquals("monthly", record.reminderRepeat)
+        assertEquals("[\"A\",\"B\"]", record.diseases)
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("isDraft" to true)))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("deleted" to true)))
+        assertNull(RemoteLeadMapper.restorableRecord("other", base))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("schemaVersion" to 2)))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("mobile" to "123")))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("mobile" to "abc9876543210")))
+        assertNull(RemoteLeadMapper.restorableLead("id", base, ""))
+        assertNull(RemoteLeadMapper.restorableRecord("id", base + ("ownerUid" to "foreign"), "synthetic-owner"))
+        assertNotNull(RemoteLeadMapper.restorableRecord("id", base + ("ownerUid" to "synthetic-owner"), "synthetic-owner"))
+        assertNotNull(RemoteLeadMapper.restorableRecord("id", base + ("ownerUid" to ""), "synthetic-owner"))
     }
 
     @Test

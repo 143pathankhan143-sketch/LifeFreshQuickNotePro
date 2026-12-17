@@ -1,6 +1,6 @@
 package com.example.ai.chat.provider
 
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.config.AIConfig
 import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.model.ChatMessage
@@ -143,14 +143,14 @@ class OpenRouterProvider(
                                 TAG,
                                 "OpenRouter model $model returned HTTP $code " +
                                     "(${AIFailurePolicy.busyLabel(kind)}; retry-after=${retryAfter ?: "-"}) " +
-                                    "${parsedError ?: ""}"
+                                    "provider error"
                             )
 
                             // Invalid key / out-of-credit: retrying is pointless.
                             if (kind == AIErrorKind.AUTH) {
                                 return@withContext AIProviderResult.Failure(
                                     providerName = name,
-                                    errorMessage = "OpenRouter API Key Invalid: ${parsedError ?: "HTTP $code"}",
+                                    errorMessage = "OpenRouter API Key Invalid: HTTP $code",
                                     isRetryable = false,
                                     isRateLimitOrTimeout = false
                                 )
@@ -161,7 +161,7 @@ class OpenRouterProvider(
                                 providerName = name,
                                 errorMessage = when (kind) {
                                     AIErrorKind.RATE_LIMIT ->
-                                        "OpenRouter rate limit reached on $model: ${parsedError ?: "please try again later"}"
+                                        "OpenRouter rate limit reached on $model. Please try again later."
                                     AIErrorKind.SERVICE_BUSY ->
                                         "OpenRouter is busy (HTTP $code) on $model."
                                     else ->

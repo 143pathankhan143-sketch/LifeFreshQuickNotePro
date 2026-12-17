@@ -4,7 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 
 object AlarmScheduler {
     private const val TAG = "AlarmScheduler"

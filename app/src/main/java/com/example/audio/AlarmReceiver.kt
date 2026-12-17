@@ -3,7 +3,7 @@ package com.example.audio
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.BuildConfig
 import com.example.data.ActiveAccountStore
 import com.example.data.database.AppDatabase

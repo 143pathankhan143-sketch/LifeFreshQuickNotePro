@@ -40,8 +40,18 @@ interface SyncDao {
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND (state = 'PENDING' OR state = 'FAILED' OR state = 'IN_FLIGHT')")
     suspend fun getPendingCount(ownerUid: String): Int
 
-    @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED', 'QUARANTINED')")
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED', 'QUARANTINED') AND (lastErrorClass IS NULL OR lastErrorClass != 'LOCAL_DRAFT')")
     suspend fun getUnsyncedOutboxCount(ownerUid: String): Int
+
+    @Query("""UPDATE sync_outbox SET state = 'QUARANTINED', lastErrorClass = 'LOCAL_DRAFT', lastErrorMessage = 'Local-only draft; remote lifecycle unchanged', updatedAtUtc = :nowUtc
+        WHERE ownerUid = :ownerUid AND entityType = 'LEAD' AND entityId = :leadId
+        AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED')""")
+    suspend fun quarantinePendingForDraft(ownerUid: String, leadId: String, nowUtc: Long)
+
+    @Query("""UPDATE sync_outbox SET state = 'QUARANTINED', lastErrorClass = 'LOCAL_DRAFT', lastErrorMessage = 'Local-only draft; remote lifecycle unchanged', updatedAtUtc = :nowUtc
+        WHERE ownerUid = :ownerUid AND entityType = 'LEAD' AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED')
+        AND EXISTS (SELECT 1 FROM leads WHERE leads.ownerUid = sync_outbox.ownerUid AND leads.id = sync_outbox.entityId AND leads.isDraft = 1)""")
+    suspend fun quarantinePendingForLocalDrafts(ownerUid: String, nowUtc: Long)
 
     @Query("DELETE FROM sync_outbox WHERE ownerUid = :ownerUid AND state = 'ACKNOWLEDGED' AND updatedAtUtc < :timestampUtc")
     suspend fun deleteAcknowledgedBefore(ownerUid: String, timestampUtc: Long)
@@ -91,6 +101,9 @@ interface SyncDao {
 
     @Query("UPDATE sync_checkpoint SET remoteCursor = :remoteCursor, lastSuccessfulSyncAtUtc = :lastSuccessfulSyncAtUtc, lastRunCompletedAtUtc = :updatedAtUtc WHERE scopeId = :scopeId")
     suspend fun commitCheckpointCursor(scopeId: String, remoteCursor: String?, lastSuccessfulSyncAtUtc: Long, updatedAtUtc: Long)
+
+    @Query("DELETE FROM sync_outbox WHERE ownerUid = :ownerUid AND (lastErrorClass IS NULL OR lastErrorClass != 'LOCAL_DRAFT')")
+    suspend fun clearOutboxExceptLocalDrafts(ownerUid: String)
 
     @Query("DELETE FROM sync_outbox WHERE ownerUid = :ownerUid")
     suspend fun clearOutboxForUser(ownerUid: String)

@@ -8,7 +8,7 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.data.AppLanguage
 import com.example.data.AppLanguageManager
 import com.example.voice.VoiceTextLimits

@@ -115,6 +115,7 @@ class RoomAccountDeletionLocalStore(
     override suspend fun clearUserData(expectedUid: String) {
         requireExpectedActiveUid(expectedUid)
         database.withTransaction {
+            requireExpectedActiveUid(expectedUid)
             database.syncDao.clearOutboxForUser(expectedUid)
             database.syncDao.clearConflictsForUser(expectedUid)
             database.syncDao.clearCheckpointByScope("leads:$expectedUid")
@@ -123,14 +124,24 @@ class RoomAccountDeletionLocalStore(
             database.aiChatDao.clearSessionsForUser(expectedUid)
             database.callLogDao.deleteForOwner(expectedUid)
             database.leadDao.clearLeadsForUser(expectedUid)
+            requireExpectedActiveUid(expectedUid)
         }
 
+        requireExpectedActiveUid(expectedUid)
+        if (!com.example.data.security.AIQuotaManager.clearAccountCredentials(appContext, expectedUid).success) {
+            throw IllegalStateException("Could not clear account credentials")
+        }
+        appContext.getSharedPreferences("lifefresh_account_deletion_prefs", Context.MODE_PRIVATE).edit()
+            .remove("deletion_pending_$expectedUid")
+            .remove("deletion_scheduled_$expectedUid")
+            .apply()
         SyncPreferences(appContext).clearAccountState(expectedUid)
         appContext.getSharedPreferences("lifefresh_prefs", Context.MODE_PRIVATE)
             .edit()
             .remove("cloud_restore_completed_$expectedUid")
-            .remove("cloud_last_sync_time")
-            .remove("cloud_total_customers")
+            .remove("cloud_last_sync_time_$expectedUid")
+            .remove("cloud_total_customers_$expectedUid")
+            .remove("legacy_unowned_leads_claimed_$expectedUid")
             .apply()
     }
 
@@ -149,11 +160,13 @@ class RoomAccountDeletionLocalStore(
 
 private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { continuation ->
     addOnCompleteListener { task ->
-        when {
-            task.isSuccessful -> continuation.resume(task.result)
-            else -> continuation.resumeWithException(
-                task.exception ?: IllegalStateException("Firebase operation failed without an error detail.")
-            )
+        if (continuation.isActive) {
+            when {
+                task.isSuccessful -> continuation.resume(task.result)
+                else -> continuation.resumeWithException(
+                    task.exception ?: IllegalStateException("Firebase operation failed without an error detail.")
+                )
+            }
         }
     }
 }

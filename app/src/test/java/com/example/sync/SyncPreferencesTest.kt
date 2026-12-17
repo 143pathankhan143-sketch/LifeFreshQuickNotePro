@@ -72,6 +72,29 @@ class SyncPreferencesTest {
     }
 
     @Test
+    fun syncStatusIsOwnerScopedAndClearsOnlyRequestedOwner() {
+        syncPreferences.setLastSuccessfulSyncAt(111L, "owner-a")
+        syncPreferences.setLastSyncAttemptAt(222L, "owner-a")
+        syncPreferences.setLastSyncError("synthetic", "owner-a")
+        syncPreferences.setLastSuccessfulSyncAt(333L, "owner-b")
+        assertEquals(111L, syncPreferences.getLastSuccessfulSyncAt("owner-a"))
+        assertEquals(333L, syncPreferences.getLastSuccessfulSyncAt("owner-b"))
+        syncPreferences.clearAccountState("owner-a")
+        assertEquals(0L, syncPreferences.getLastSuccessfulSyncAt("owner-a"))
+        assertEquals(0L, syncPreferences.getLastSyncAttemptAt("owner-a"))
+        assertNull(syncPreferences.getLastSyncError("owner-a"))
+        assertEquals(333L, syncPreferences.getLastSuccessfulSyncAt("owner-b"))
+    }
+
+    @Test
+    fun explicitBlankOwnerCannotReadLegacyUnscopedStatus() {
+        syncPreferences.setLastSyncError("legacy", null)
+        syncPreferences.setLastSuccessfulSyncAt(123L, null)
+        assertNull(syncPreferences.getLastSyncError(""))
+        assertEquals(0L, syncPreferences.getLastSuccessfulSyncAt(""))
+    }
+
+    @Test
     fun testSyncErrorHandling() {
         assertNull(syncPreferences.getLastSyncError())
 

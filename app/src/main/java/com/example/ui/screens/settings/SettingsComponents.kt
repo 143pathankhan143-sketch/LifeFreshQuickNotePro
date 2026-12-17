@@ -1,11 +1,7 @@
 package com.example.ui.screens.settings
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,8 +38,6 @@ import com.example.data.security.CredentialIssue
 import com.example.data.security.CredentialProvider
 import com.example.data.security.CredentialResult
 import kotlinx.coroutines.launch
-import java.io.File
-import java.io.FileOutputStream
 import java.util.Locale
 
 @Composable
@@ -222,65 +216,11 @@ fun ProfileDetailRow(
     }
 }
 
-fun saveBackupToDownloads(context: Context, jsonText: String, displayName: String): Uri? {
-    val contentResolver = context.contentResolver
-    
-    // Strategy 1: MediaStore for Android Q (API 29) and above
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        try {
-            val contentValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download")
-            }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
-            if (uri != null) {
-                contentResolver.openOutputStream(uri)?.use { outputStream ->
-                    outputStream.write(jsonText.toByteArray())
-                }
-                return uri
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("BackupSave", "MediaStore insert failed, trying legacy fallback", e)
-        }
+fun saveBackupToDownloads(context: Context, jsonText: String, displayName: String): Uri? =
+    com.example.data.backup.SecureExportFiles.saveToDownloads(context, displayName, "application/json") { output ->
+        output.write(jsonText.toByteArray(Charsets.UTF_8))
+        output.flush()
     }
-    
-    // Strategy 2: Legacy public external Downloads folder (Pre-Q or as fallback)
-    try {
-        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        if (downloadsDir != null) {
-            if (!downloadsDir.exists()) {
-                downloadsDir.mkdirs()
-            }
-            val destFile = File(downloadsDir, displayName)
-            FileOutputStream(destFile).use { outputStream ->
-                outputStream.write(jsonText.toByteArray())
-            }
-            return Uri.fromFile(destFile)
-        }
-    } catch (e: Exception) {
-        android.util.Log.e("BackupSave", "Legacy external storage copy failed, trying app folder fallback", e)
-    }
-
-    // Strategy 3: Dynamic success fallback - App-specific external download folder (No permissions needed)
-    try {
-        val appDownloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        if (appDownloadsDir != null) {
-            if (!appDownloadsDir.exists()) {
-                appDownloadsDir.mkdirs()
-            }
-            val destFile = File(appDownloadsDir, displayName)
-            FileOutputStream(destFile).use { outputStream ->
-                outputStream.write(jsonText.toByteArray())
-            }
-            return Uri.fromFile(destFile)
-        }
-    } catch (e: Exception) {
-        android.util.Log.e("BackupSave", "App-specific external storage copy failed", e)
-    }
-
-    return null
-}
 
 @Composable
 fun PremiumActionCard(
@@ -645,7 +585,7 @@ fun AIAssistantConfigCard(
                                         isSuccessStatus = true
                                     },
                                     onFailure = { error ->
-                                        val reason = error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error)
+                                        val reason = context.getString(R.string.common_unknown_error)
                                         statusMessage = context.getString(R.string.settings_key_test_failed, reason)
                                         isSuccessStatus = false
                                     }
@@ -835,7 +775,7 @@ fun AIAssistantConfigCard(
                                         isGroqSuccessStatus = true
                                     },
                                     onFailure = { error ->
-                                        val reason = error.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.common_unknown_error)
+                                        val reason = context.getString(R.string.common_unknown_error)
                                         groqStatusMessage = context.getString(R.string.settings_key_test_failed, reason)
                                         isGroqSuccessStatus = false
                                     }

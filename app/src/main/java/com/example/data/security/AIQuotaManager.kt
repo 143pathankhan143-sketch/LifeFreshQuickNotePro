@@ -73,6 +73,12 @@ object AIQuotaManager {
         Unit
     }
 
+    fun clearAccountCredentials(context: Context, expectedUid: String): CredentialResult = try {
+        store(context).clearAccount(expectedUid)
+    } catch (_: Exception) {
+        CredentialResult(CredentialIssue.STORAGE_UNAVAILABLE)
+    }
+
     /** Test-only injection; production always defaults to Android Keystore. */
     internal fun overrideCredentialCipherForTesting(cipher: CredentialCipher?) = synchronized(ActiveAccountStore.lock) {
         credentialCipherOverride = cipher

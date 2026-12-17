@@ -7,7 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.data.ActiveAccountStore
@@ -49,7 +49,7 @@ object ReminderScheduler {
             try {
                 val db = AppDatabase.getDatabase(appContext)
                 val leads = db.leadDao.getAllLeadsList(ownerUid)
-                Log.d(TAG, "startCheckingForUser: Rescheduling pending alarms for owner $ownerUid. Total leads: ${leads.size}")
+                Log.d(TAG, "Rescheduling pending alarms for active owner")
                 val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
                 val now = System.currentTimeMillis()
                 for (lead in leads) {
@@ -86,7 +86,7 @@ object ReminderScheduler {
                                 )
                                 repo.insertLead(rolledLead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
                                 scheduleReminder(appContext, rolledLead)
-                                Log.d(TAG, "startCheckingForUser: Rolled repeating reminder for ${lead.name} to ${candidate.first} ${candidate.second}")
+                                Log.d(TAG, "Rolled repeating reminder")
                             } else if (triggerTimeMs <= now) {
                                 val updatedLead = lead.copy(reminderStatus = "Missed")
                                 val repo = com.example.data.repository.LeadRepository(
@@ -96,17 +96,17 @@ object ReminderScheduler {
                                     )
                                 )
                                 repo.insertLead(updatedLead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
-                                Log.d(TAG, "startCheckingForUser: Marked stale past reminder for ${lead.name} as Missed")
+                                Log.d(TAG, "Marked stale past reminder as Missed")
                             } else {
                                 scheduleReminder(appContext, lead)
                             }
                         } catch (e: Exception) {
-                            Log.e(TAG, "startCheckingForUser: Error checking date/time for lead ${lead.id}", e)
+                            Log.e(TAG, "Error checking reminder date/time", e)
                         }
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "startCheckingForUser: Failed for owner $ownerUid", e)
+                Log.e(TAG, "Reminder recovery failed for active owner", e)
             }
         }
     }
@@ -141,10 +141,10 @@ object ReminderScheduler {
                     player.setVolume(volumeFactor, volumeFactor)
                     player.prepare()
                     player.start()
-                    Log.d(TAG, "Alarm Sound Started: Sound='$customPath', Volume='$alarmVolume'")
+                    Log.d(TAG, "Alarm sound started")
                     isStarted = true
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to play custom sound, falling back to assets: $customPath", e)
+                    Log.e(TAG, "Failed to play custom sound; falling back to assets", e)
                 }
             }
 
@@ -159,9 +159,9 @@ object ReminderScheduler {
                     player.setVolume(volumeFactor, volumeFactor)
                     player.prepare()
                     player.start()
-                    Log.d(TAG, "Alarm Sound Started: Sound='$assetName', Volume='$alarmVolume'")
+                    Log.d(TAG, "Alarm sound started")
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed playing asset $assetName in ReminderScheduler, falling back to AlarmSynthesizer", e)
+                    Log.e(TAG, "Failed playing asset; falling back to synthesizer", e)
                     try {
                         AlarmSynthesizer.playAlarmSound(alarmSound, alarmVolume, loop = true)
                     } catch (ex: Exception) {
@@ -202,10 +202,10 @@ object ReminderScheduler {
 
     fun scheduleReminder(context: Context, lead: LeadEntity): ScheduleResult {
         val appContext = context.applicationContext
-        Log.d(TAG, "scheduleReminder: Lead='${lead.name}', ID='${lead.id}', ownerUid='${lead.ownerUid}', Status='${lead.reminderStatus}'")
+        Log.d(TAG, "Scheduling reminder")
         
         if (lead.ownerUid.isBlank()) {
-            Log.e(TAG, "scheduleReminder rejected: lead.ownerUid is blank for lead ${lead.id}")
+            Log.e(TAG, "Reminder scheduling rejected: owner is blank")
             return ScheduleResult.FAILED
         }
 
@@ -273,7 +273,7 @@ object ReminderScheduler {
                                     pendingIntent
                                 )
                             }
-                            Log.d(TAG, "Exact alarm scheduled successfully at $triggerTimeMs for owner ${lead.ownerUid}, lead ${lead.name}")
+                            Log.d(TAG, "Exact alarm scheduled successfully")
                             return ScheduleResult.EXACT_SCHEDULED
                         } catch (se: SecurityException) {
                             Log.w(TAG, "SecurityException on exact alarm, falling back to inexact alarm", se)
@@ -299,7 +299,7 @@ object ReminderScheduler {
                         }
                     }
                 } else {
-                    Log.d(TAG, "Not scheduling reminder for ${lead.name} because trigger time $triggerTimeMs is in the past compared to now $now")
+                    Log.d(TAG, "Reminder trigger is in the past")
                     schedulerScope.launch(Dispatchers.IO) {
                         try {
                             val db = AppDatabase.getDatabase(appContext)
@@ -311,7 +311,7 @@ object ReminderScheduler {
                                 )
                             )
                             repo.insertLead(updatedLead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
-                            Log.d(TAG, "scheduleReminder: Updated stale past reminder for ${lead.name} to Missed status")
+                            Log.d(TAG, "Updated stale past reminder to Missed")
                         } catch (e: Exception) {
                             Log.e(TAG, "scheduleReminder: Failed to update past reminder status to Missed", e)
                         }
@@ -319,7 +319,7 @@ object ReminderScheduler {
                     return ScheduleResult.FAILED
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to parse or schedule reminder date/time for lead ${lead.id}", e)
+                Log.e(TAG, "Failed to parse or schedule reminder date/time", e)
                 return ScheduleResult.FAILED
             }
         }
@@ -356,7 +356,7 @@ object ReminderScheduler {
     fun cancelReminder(context: Context, ownerUid: String, leadId: String) {
         if (ownerUid.isBlank() || leadId.isBlank()) return
         val appContext = context.applicationContext
-        Log.d(TAG, "cancelReminder: ownerUid='$ownerUid', leadId='$leadId'")
+        Log.d(TAG, "Canceling reminder")
         try {
             val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val actionsToCancel = listOf(AlarmActions.ACTION_START_ALARM, AlarmActions.LEGACY_ACTION_START_ALARM)
@@ -377,11 +377,11 @@ object ReminderScheduler {
                 if (pendingIntent != null) {
                     alarmManager.cancel(pendingIntent)
                     pendingIntent.cancel()
-                    Log.d(TAG, "Alarm ($actionName) canceled cleanly for ownerUid $ownerUid, leadId $leadId")
+                    Log.d(TAG, "Alarm canceled")
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error canceling reminder for ownerUid $ownerUid, leadId $leadId", e)
+            Log.e(TAG, "Error canceling reminder", e)
         }
     }
 
@@ -402,9 +402,9 @@ object ReminderScheduler {
                 for (lead in leads) {
                     cancelReminder(appContext, ownerUid, lead.id)
                 }
-                Log.d(TAG, "Canceled all scheduled alarms for user $ownerUid (${leads.size} leads checked)")
+                Log.d(TAG, "Canceled scheduled alarms for active owner")
             } catch (e: Exception) {
-                Log.e(TAG, "Error canceling all reminders for user $ownerUid", e)
+                Log.e(TAG, "Error canceling all reminders for active owner", e)
             }
         }
     }
@@ -418,7 +418,7 @@ object ReminderScheduler {
     fun rescheduleAllReminders(context: Context, leads: List<LeadEntity>) {
         val appContext = context.applicationContext
         val activeUid = ActiveAccountStore.getActiveUid(appContext)
-        Log.d(TAG, "rescheduleAllReminders: Rescheduling leads count=${leads.size}")
+        Log.d(TAG, "Rescheduling reminders")
         for (lead in leads) {
             if (activeUid.isNotBlank() && lead.ownerUid != activeUid) {
                 continue

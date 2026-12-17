@@ -161,6 +161,22 @@ internal class ByokCredentialStore(
         }
     }
 
+    /** Explicit account deletion only: do not migrate or assign unowned legacy credentials. */
+    fun clearAccount(expectedUid: String): CredentialResult = synchronized(lock) {
+        val owner = resolveOwner(expectedUid)
+        if (owner.issue != null) return@synchronized CredentialResult(owner.issue)
+        try {
+            val keys = CredentialProvider.entries.map { accountKey(owner.uid!!, it) }
+            val changes = keys.filter { securePrefs.contains(it) }.associateWith { null }
+            if (changes.isNotEmpty() && !securePrefs.commit(changes)) return@synchronized CredentialResult(CredentialIssue.STORAGE_UNAVAILABLE)
+            if (keys.any { securePrefs.contains(it) }) return@synchronized CredentialResult(CredentialIssue.STORAGE_UNAVAILABLE)
+            clearCache()
+            CredentialResult()
+        } catch (e: Exception) {
+            CredentialResult(issueOf(e))
+        }
+    }
+
     /** Encrypts old unowned values without assigning them to the currently active account. */
     fun migrateLegacy(): CredentialIssue? = synchronized(lock) {
         try {

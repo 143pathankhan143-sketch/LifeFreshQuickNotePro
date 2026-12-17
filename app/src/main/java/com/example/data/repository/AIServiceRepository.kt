@@ -3,7 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.config.AIConfig
 import com.example.config.ReleaseFeatureFlags
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +28,8 @@ class AIServiceRepository(
 ) {
     private val client by lazy {
         okHttpClient ?: OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -55,17 +57,14 @@ class AIServiceRepository(
 
         // Step 1: Probe Google Generative Language API models endpoint with key to test validity
         try {
-            val probeUrl = "https://generativelanguage.googleapis.com/v1beta/models?key=$trimmed"
-            val probeRequest = Request.Builder().url(probeUrl).get().build()
+            val probeUrl = "https://generativelanguage.googleapis.com/v1beta/models"
+            val probeRequest = Request.Builder().url(probeUrl).header("x-goog-api-key", trimmed).get().build()
             client.newCall(probeRequest).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 val code = response.code
 
                 if (code == 400 || code == 401 || code == 403) {
-                    val errMsg = try {
-                        JSONObject(body).optJSONObject("error")?.optString("message")
-                    } catch (_: Throwable) { null } ?: "API Key is invalid or not recognized by Google."
-                    return@withContext Result.failure(Exception(errMsg))
+                    return@withContext Result.failure(Exception("API Key is invalid or not recognized by Google."))
                 }
 
                 if (response.isSuccessful) {
@@ -103,9 +102,9 @@ class AIServiceRepository(
             }
         } catch (e: Exception) {
             if (e.message?.contains("API Key", ignoreCase = true) == true) {
-                return@withContext Result.failure(e)
+                return@withContext Result.failure(safeFailure(e))
             }
-            Log.w(TAG, "Probe check had issue, falling back to direct test: ${e.message}")
+            Log.w(TAG, "Probe check had issue, falling back to direct test: request failed")
         }
 
         // Fallback: direct test using modern active models
@@ -113,7 +112,7 @@ class AIServiceRepository(
             val response = callDirectGeminiApi(trimmed, "Say 'Connected'")
             Result.success(response)
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(safeFailure(e))
         }
     }
 
@@ -143,10 +142,7 @@ class AIServiceRepository(
                 val code = response.code
 
                 if (code == 400 || code == 401 || code == 403) {
-                    val errMsg = try {
-                        JSONObject(body).optJSONObject("error")?.optString("message")
-                    } catch (_: Throwable) { null } ?: "API Key is invalid or not recognized by Groq."
-                    return@withContext Result.failure(Exception(errMsg))
+                    return@withContext Result.failure(Exception("API Key is invalid or not recognized by Groq."))
                 }
 
                 if (response.isSuccessful) {
@@ -176,9 +172,9 @@ class AIServiceRepository(
             }
         } catch (e: Exception) {
             if (e.message?.contains("API Key", ignoreCase = true) == true) {
-                return@withContext Result.failure(e)
+                return@withContext Result.failure(safeFailure(e))
             }
-            Log.w(TAG, "Groq probe had issue, falling back to direct test: ${e.message}")
+            Log.w(TAG, "Groq probe had issue, falling back to direct test: request failed")
         }
 
         try {
@@ -190,15 +186,15 @@ class AIServiceRepository(
                     return@withContext Result.success("Connected successfully ($model): $answer")
                 } catch (e: Exception) {
                     if (e.message?.startsWith("API Key Invalid") == true) {
-                        return@withContext Result.failure(e)
+                        return@withContext Result.failure(safeFailure(e))
                     }
-                    Log.w(TAG, "Groq call to $model failed: ${e.message}")
+                    Log.w(TAG, "Groq call to $model failed: request failed")
                     lastException = e
                 }
             }
-            Result.failure(lastException ?: Exception("Unable to reach Groq API after trying all models."))
+            Result.failure(lastException?.let(::safeFailure) ?: Exception("Unable to reach Groq API after trying all models."))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(safeFailure(e))
         }
     }
 
@@ -227,12 +223,7 @@ class AIServiceRepository(
                 val code = response.code
 
                 if (code == 400 || code == 401 || code == 402 || code == 403) {
-                    val errMsg = try {
-                        JSONObject(body).optJSONObject("error")?.optString("message")
-                    } catch (_: Throwable) { null }
-                    return@withContext Result.failure(
-                        Exception("API Key Invalid: ${errMsg ?: "HTTP $code"}")
-                    )
+                    return@withContext Result.failure(Exception("API Key Invalid: HTTP $code"))
                 }
 
                 if (response.isSuccessful) {
@@ -251,7 +242,7 @@ class AIServiceRepository(
                 Result.failure(Exception("OpenRouter returned HTTP $code."))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(safeFailure(e))
         }
     }
 
@@ -302,7 +293,7 @@ class AIServiceRepository(
                 Result.failure(Exception("Tavily returned HTTP $code."))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(safeFailure(e))
         }
     }
 
@@ -349,17 +340,13 @@ class AIServiceRepository(
                 return "Connected"
             }
 
-            val parsedError = try {
-                JSONObject(bodyString).optJSONObject("error")?.optString("message")
-            } catch (_: Throwable) { null }
-
             if (code == 400 || code == 401 || code == 403) {
-                throw Exception("API Key Invalid: ${parsedError ?: "HTTP $code"}")
+                throw Exception("API Key Invalid: HTTP $code")
             }
             if (code == 429) {
-                throw Exception("Quota Limit: ${parsedError ?: "Rate limit reached."}")
+                throw Exception("Quota Limit: Rate limit reached.")
             }
-            throw Exception("Groq returned HTTP $code for model $model: ${parsedError ?: "no details"}")
+            throw Exception("Groq returned HTTP $code for model $model.")
         }
     }
 
@@ -377,9 +364,10 @@ class AIServiceRepository(
 
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val requestBody = requestJson.toString().toRequestBody(mediaType)
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
         val request = Request.Builder()
             .url(url)
+            .header("x-goog-api-key", apiKey)
             .addHeader("Content-Type", "application/json")
             .post(requestBody)
             .build()
@@ -406,11 +394,7 @@ class AIServiceRepository(
                 return "Connected"
             }
 
-            val parsedError = try {
-                JSONObject(bodyString).optJSONObject("error")?.optString("message")
-            } catch (_: Throwable) { null }
-
-            throw Exception(parsedError ?: "Gemini returned HTTP $code for model $model")
+            throw Exception("Gemini returned HTTP $code for model $model")
         }
     }
 
@@ -434,9 +418,10 @@ class AIServiceRepository(
         var lastException: Exception? = null
 
         for (model in models) {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
             val request = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey)
                 .addHeader("Content-Type", "application/json")
                 .post(requestBody)
                 .build()
@@ -464,45 +449,42 @@ class AIServiceRepository(
                         throw Exception("No text candidate returned by Gemini ($model).")
                     }
 
-                    val parsedError = try {
-                        JSONObject(bodyString).optJSONObject("error")?.optString("message")
-                    } catch (_: Throwable) {
-                        null
-                    }
-
                     // HTTP 400 / 401 / 403: API Key Invalid or expired - fail fast with detailed error
                     if (code == 400 || code == 401 || code == 403) {
-                        val details = parsedError ?: "HTTP $code"
-                        throw Exception("API Key Invalid: $details")
+                        throw Exception("API Key Invalid: HTTP $code")
                     }
 
                     // HTTP 429: Rate limit / Quota issue
                     if (code == 429) {
-                        val details = parsedError ?: "Rate limit or quota reached."
-                        throw Exception("Quota Limit: $details")
+                        throw Exception("Quota Limit: Rate limit or quota reached.")
                     }
 
                     // HTTP 404 (Model Not Found) or 503 (Overloaded) -> retry next model in fallback list
                     if (code == 404 || code == 503) {
-                        Log.w(TAG, "Model $model returned HTTP $code ($parsedError). Retrying next fallback model...")
-                        lastException = Exception("Model $model unavailable (HTTP $code): ${parsedError ?: "Overloaded or not found"}")
+                        Log.w(TAG, "Model $model returned HTTP $code (provider error). Retrying next fallback model...")
+                        lastException = Exception("Model $model unavailable (HTTP $code).")
                         return@use // continue to next model
                     }
 
                     // Any other HTTP error
-                    val errorMsg = parsedError ?: "Gemini returned HTTP status $code"
-                    lastException = Exception("Gemini error ($model): $errorMsg")
+                    lastException = Exception("Gemini error ($model): HTTP status $code")
                 }
             } catch (e: Exception) {
                 if (e.message?.startsWith("API Key Invalid") == true || e.message?.startsWith("Quota Limit") == true) {
                     throw e
                 }
-                Log.w(TAG, "Call to model $model failed: ${e.message}")
+                Log.w(TAG, "Call to model $model failed: request failed")
                 lastException = e
             }
         }
 
         throw lastException ?: Exception("Unable to reach Google Gemini API after trying all fallback models.")
+    }
+
+    private fun safeFailure(error: Throwable): Exception = when {
+        error.message?.startsWith("API Key Invalid") == true -> Exception("API Key Invalid. Check your key and try again.")
+        error.message?.startsWith("Quota Limit") == true -> Exception("Quota Limit: Please try again later.")
+        else -> Exception("AI service could not complete the request. Please try again.")
     }
 
     companion object {

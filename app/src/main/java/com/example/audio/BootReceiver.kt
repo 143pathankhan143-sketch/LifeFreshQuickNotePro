@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.UserManager
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.data.ActiveAccountStore
 import com.example.data.database.AppDatabase
 import com.google.firebase.auth.FirebaseAuth
@@ -48,7 +48,7 @@ class BootReceiver : BroadcastReceiver() {
             }
 
             if (currentFirebaseUser != null && currentFirebaseUser.uid != persistedUid) {
-                Log.w(TAG, "Firebase currentUser (${currentFirebaseUser.uid}) != persistedUid ($persistedUid). Skipping boot recovery.")
+                Log.w(TAG, "Firebase owner differs from persisted owner; skipping recovery.")
                 return
             }
 
@@ -56,7 +56,7 @@ class BootReceiver : BroadcastReceiver() {
             val appContext = context.applicationContext
             scope.launch {
                 try {
-                    Log.d(TAG, "Accessing database to retrieve leads for owner $persistedUid.")
+                    Log.d(TAG, "Accessing database to retrieve leads for active owner.")
                     val db = AppDatabase.getDatabase(appContext)
                     val leads = db.leadDao.getAllLeadsList(persistedUid)
                     
@@ -69,14 +69,14 @@ class BootReceiver : BroadcastReceiver() {
                         lead.reminderTime.isNotEmpty()
                     }
                     
-                    Log.d(TAG, "Found ${pendingLeads.size} active pending reminders to reschedule for owner $persistedUid.")
+                    Log.d(TAG, "Found active pending reminders to reschedule.")
                     
                     for (lead in pendingLeads) {
                         try {
                             ReminderScheduler.scheduleReminder(appContext, lead)
-                            Log.d(TAG, "Rescheduled reminder for lead ID: ${lead.id}, Name: ${lead.name}")
+                            Log.d(TAG, "Rescheduled reminder")
                         } catch (e: Exception) {
-                            Log.e(TAG, "Failed to reschedule reminder for lead ID: ${lead.id}", e)
+                            Log.e(TAG, "Failed to reschedule reminder", e)
                         }
                     }
                 } catch (e: Exception) {

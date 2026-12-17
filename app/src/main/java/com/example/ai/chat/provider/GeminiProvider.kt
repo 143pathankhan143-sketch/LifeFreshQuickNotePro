@@ -1,6 +1,6 @@
 package com.example.ai.chat.provider
 
-import android.util.Log
+import com.example.util.SafeDiagnostics as Log
 import com.example.ai.chat.config.AIConfig
 import com.example.config.ReleaseFeatureFlags
 import com.example.ai.chat.model.ChatMessage
@@ -31,6 +31,8 @@ class GeminiProvider(
 
     private val httpClient by lazy {
         client ?: OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
@@ -96,10 +98,11 @@ class GeminiProvider(
                     // automatically if the body is not SSE.
                     // Same endpoint + auth as the classic generateContent call,
                     // just with the streaming action and alt=sse.
-                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
 
                     val request = Request.Builder()
                         .url(url)
+                        .header("x-goog-api-key", apiKey)
                         .addHeader("Content-Type", "application/json")
                         .post(requestBody)
                         .build()
@@ -146,11 +149,11 @@ class GeminiProvider(
                             val retryAfter = response.header("Retry-After")
 
                             val errorMsg = if (kind == AIErrorKind.AUTH) {
-                                "API Key Invalid: ${parsedError ?: "HTTP $code"}"
+                                "API Key Invalid: HTTP $code"
                             } else if (kind == AIErrorKind.RATE_LIMIT) {
-                                "Gemini rate limit reached: ${parsedError ?: "Please try again later."}"
+                                "Gemini rate limit reached. Please try again later."
                             } else {
-                                parsedError ?: "Gemini returned status $code"
+                                "Gemini returned status $code"
                             }
 
                             // If auth error, return immediately without trying other models
@@ -197,7 +200,7 @@ class GeminiProvider(
                     // provider is done for this request - skip the extra delay of
                     // walking a chain that does not exist.
                     if (models.size == 1 && lastFailure?.isRateLimitOrTimeout == true) {
-                        Log.w(TAG, "Gemini $model: ${lastFailure.errorMessage} - no other model configured")
+                        Log.w(TAG, "Gemini model failed; no other model configured")
                         return@withContext lastFailure
                     }
 
