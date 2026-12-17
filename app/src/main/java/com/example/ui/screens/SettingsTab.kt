@@ -32,6 +32,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.ui.viewmodel.CRMViewModel
 import com.example.ui.viewmodel.AuthViewModel
+import com.example.auth.EmailChangeSupport
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -87,6 +88,26 @@ import androidx.compose.material.icons.filled.CheckCircle
 import com.example.BuildConfig
 import com.example.config.ReleaseFeatureFlags
 import com.example.ui.screens.settings.*
+
+private fun emailChangeErrorMessage(reason: EmailChangeSupport.Reason): Int = when (reason) {
+    EmailChangeSupport.Reason.EMPTY -> R.string.settings_profile_email_empty
+    EmailChangeSupport.Reason.PASSWORD_REQUIRED -> R.string.settings_profile_email_password_required
+    EmailChangeSupport.Reason.INVALID_FORMAT,
+    EmailChangeSupport.Reason.INVALID_EMAIL -> R.string.settings_profile_email_invalid
+    EmailChangeSupport.Reason.SAME_EMAIL -> R.string.settings_profile_email_same
+    EmailChangeSupport.Reason.ANONYMOUS_ACCOUNT,
+    EmailChangeSupport.Reason.GOOGLE_PROVIDER,
+    EmailChangeSupport.Reason.PROVIDER_UNSUPPORTED -> R.string.settings_profile_email_provider_unsupported
+    EmailChangeSupport.Reason.OPERATION_NOT_ALLOWED -> R.string.settings_profile_email_operation_not_allowed
+    EmailChangeSupport.Reason.EMAIL_ALREADY_IN_USE -> R.string.settings_profile_email_duplicate
+    EmailChangeSupport.Reason.RECENT_LOGIN_REQUIRED -> R.string.settings_profile_email_recent_login
+    EmailChangeSupport.Reason.REAUTHENTICATION_FAILED -> R.string.settings_profile_email_reauth_failed
+    EmailChangeSupport.Reason.NETWORK -> R.string.settings_profile_email_network
+    EmailChangeSupport.Reason.RATE_LIMITED -> R.string.settings_profile_email_rate_limited
+    EmailChangeSupport.Reason.ACCOUNT_CHANGED -> R.string.settings_profile_email_account_changed
+    EmailChangeSupport.Reason.NO_ACCOUNT -> R.string.settings_profile_email_unavailable
+    EmailChangeSupport.Reason.GENERIC -> R.string.settings_profile_email_failed
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -317,6 +338,7 @@ fun SettingsTab(
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var editDisplayName by remember { mutableStateOf("") }
     var editEmailAddress by remember { mutableStateOf("") }
+    var editEmailCurrentPassword by rememberSaveable { mutableStateOf("") }
     var isSavingProfile by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var currentProfilePassword by rememberSaveable { mutableStateOf("") }
@@ -407,10 +429,22 @@ fun SettingsTab(
     }
     val emailStr = currentUser?.email ?: "No Email Associated"
 
+    val profileLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(profileLifecycleOwner, activeSubScreen, currentUser?.uid) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && activeSubScreen == "profile") {
+                authViewModel.refreshCurrentUser(currentUser?.uid)
+            }
+        }
+        profileLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { profileLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(showEditProfileDialog) {
         if (showEditProfileDialog) {
             editDisplayName = displayNameStr
             editEmailAddress = currentUser?.email ?: ""
+            editEmailCurrentPassword = ""
         }
     }
 
@@ -2949,7 +2983,12 @@ fun SettingsTab(
 
     if (showEditProfileDialog) {
         AlertDialog(
-            onDismissRequest = { if (!isSavingProfile) showEditProfileDialog = false },
+            onDismissRequest = {
+                if (!isSavingProfile) {
+                    showEditProfileDialog = false
+                    editEmailCurrentPassword = ""
+                }
+            },
             title = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2972,7 +3011,7 @@ fun SettingsTab(
                         text = when {
                             isAnonymous -> "Update the display name used for this local guest workspace."
                             isGoogle -> "Update your display name. Your email is managed by your Google Account."
-                            else -> "Update your display name or account email. Password changes are handled separately from My Profile."
+                            else -> stringResource(R.string.settings_profile_edit_help)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2994,6 +3033,22 @@ fun SettingsTab(
                             modifier = Modifier.fillMaxWidth().testTag("edit_profile_email_input"),
                             enabled = !isSavingProfile
                         )
+                        if (editEmailAddress.trim() != (currentUser?.email ?: "")) {
+                            OutlinedTextField(
+                                value = editEmailCurrentPassword,
+                                onValueChange = { editEmailCurrentPassword = it },
+                                label = { Text(stringResource(R.string.settings_profile_email_current_password)) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth().testTag("edit_profile_email_current_password"),
+                                enabled = !isSavingProfile
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_profile_email_help),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     } else if (isGoogle) {
                         OutlinedTextField(
                             value = emailStr,
@@ -3025,25 +3080,41 @@ fun SettingsTab(
                         val user = currentUser ?: return@Button
                         val nameChanged = editDisplayName.trim() != displayNameStr
                         val emailChanged = usesPasswordProvider && editEmailAddress.trim() != (user.email ?: "")
+                        if (emailChanged && editEmailCurrentPassword.isBlank()) {
+                            Toast.makeText(context, context.getString(R.string.settings_profile_email_password_required), Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         if (!nameChanged && !emailChanged) {
                             showEditProfileDialog = false
+                            editEmailCurrentPassword = ""
                             return@Button
                         }
 
                         isSavingProfile = true
-                        fun finishEmailUpdate() {
+                        fun finishEmailUpdate(nameUpdated: Boolean) {
                             if (emailChanged) {
-                                authViewModel.updateEmail(editEmailAddress.trim()) { success, msg ->
+                                authViewModel.requestEmailChange(editEmailAddress.trim(), editEmailCurrentPassword) { result ->
                                     isSavingProfile = false
-                                    if (success) {
-                                        Toast.makeText(context, context.getString(R.string.settings_profile_updated), Toast.LENGTH_SHORT).show()
-                                        showEditProfileDialog = false
-                                    } else {
-                                        Toast.makeText(context, msg ?: context.getString(R.string.settings_profile_email_failed), Toast.LENGTH_SHORT).show()
+                                    when (result) {
+                                        is EmailChangeSupport.Result.VerificationSent -> {
+                                            showEditProfileDialog = false
+                                            editEmailCurrentPassword = ""
+                                            infoDialogTitle = context.getString(R.string.settings_profile_email_pending_title)
+                                            infoDialogMessage = if (nameUpdated) {
+                                                context.getString(R.string.settings_profile_name_email_pending_message, result.newEmail)
+                                            } else {
+                                                context.getString(R.string.settings_profile_email_pending_message, result.newEmail)
+                                            }
+                                        }
+
+                                        is EmailChangeSupport.Result.Failed -> {
+                                            Toast.makeText(context, context.getString(emailChangeErrorMessage(result.reason)), Toast.LENGTH_LONG).show()
+                                        }
                                     }
                                 }
                             } else {
                                 isSavingProfile = false
+                                editEmailCurrentPassword = ""
                                 Toast.makeText(context, context.getString(R.string.settings_profile_updated), Toast.LENGTH_SHORT).show()
                                 showEditProfileDialog = false
                             }
@@ -3052,14 +3123,14 @@ fun SettingsTab(
                         if (nameChanged) {
                             authViewModel.updateProfileName(editDisplayName.trim()) { success, msg ->
                                 if (success) {
-                                    finishEmailUpdate()
+                                    finishEmailUpdate(nameUpdated = true)
                                 } else {
                                     isSavingProfile = false
                                     Toast.makeText(context, msg ?: context.getString(R.string.settings_profile_name_failed), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         } else {
-                            finishEmailUpdate()
+                            finishEmailUpdate(nameUpdated = false)
                         }
                     },
                     enabled = !isSavingProfile,
@@ -3078,7 +3149,10 @@ fun SettingsTab(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showEditProfileDialog = false },
+                    onClick = {
+                        showEditProfileDialog = false
+                        editEmailCurrentPassword = ""
+                    },
                     enabled = !isSavingProfile
                 ) {
                     Text(stringResource(R.string.common_cancel))

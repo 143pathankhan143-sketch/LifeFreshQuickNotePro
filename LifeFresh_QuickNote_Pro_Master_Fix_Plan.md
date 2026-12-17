@@ -317,8 +317,8 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 
 ### A3-07 [P1/S] Authentication and navigation correctness [O20]
 **Paths:** `SRC/ui/viewmodel/AuthViewModel.kt` (~292), `SRC/MainActivity.kt` (`profile/{leadId}`, `edit_lead/{leadId}`), `SRC/ui/screens/AuthScreens.kt`, settings profile UI.
-- [ ] Replace deprecated `user.updateEmail(newEmail)` with `verifyBeforeUpdateEmail(newEmail)`; UI tells user verification email sent, not email changed. Handle recent-login requirements, invalid/duplicate email, verification/reload and provider-specific limitations. Only show updated email after confirmed change; account switch guarded. Test Google/password sign-in and change email. No OAuth/Firebase config changes per scope.
-- [ ] Distinguish loading vs not found for lead dialog; after confirmed missing/unauthorized lead, safe popBackStack once (effect keyed to route/lead), no blank dialog or navigation loop. Verify app deep link/intent ownership and deleted/archived target handling.
+- [x] Replace deprecated `user.updateEmail(newEmail)` with `verifyBeforeUpdateEmail(newEmail)`; UI tells user verification email sent, not email changed. Handle recent-login requirements, invalid/duplicate email, verification/reload and provider-specific limitations. Only show updated email after confirmed change; account switch guarded. Test Google/password sign-in and change email. No OAuth/Firebase config changes per scope.
+- [x] Distinguish loading vs not found for lead dialog; after confirmed missing/unauthorized lead, safe popBackStack once (effect keyed to route/lead), no blank dialog or navigation loop. Verify app deep link/intent ownership and deleted/archived target handling.
 **Acceptance:** verification pending/success/failure UI truthful; missing/deleted lead route returns safe screen; no wrong-account lead rendered.
 
 **A3 exit:** stable chat and voice/action routes, valid parsing, quota, cancellation and truthful UI; if AI excluded from first release these fixes can be completed before enabling it, never leave unsafe paths reachable.

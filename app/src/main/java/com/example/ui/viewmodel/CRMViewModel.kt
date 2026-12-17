@@ -639,6 +639,20 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
             initialValue = emptyList()
         )
 
+    suspend fun getLeadForRoute(leadId: String?): LeadEntity? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        if (leadId.isNullOrBlank()) return@withContext null
+        val owner = migrationOwner() ?: return@withContext null
+        try {
+            val lead = repository.getLeadById(leadId, owner.uid)
+            if (com.example.leads.LeadRouteSupport.canDisplayLead(lead, owner.uid)) lead else null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Could not resolve lead route", e)
+            null
+        }
+    }
+
     // Testing alarm state in settings
     val isTestingAlarm = MutableStateFlow(false)
 

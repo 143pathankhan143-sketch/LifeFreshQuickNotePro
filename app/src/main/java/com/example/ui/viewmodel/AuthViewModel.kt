@@ -17,6 +17,9 @@ import com.example.account.AccountDeletionStage
 import com.example.account.AccountDeletionMessage
 import com.example.account.FirebaseAccountDeletionGateway
 import com.example.account.RoomAccountDeletionLocalStore
+import com.example.auth.EmailChangeSupport
+import com.example.auth.EmailChangeCoordinator
+import com.example.auth.FirebaseEmailChangeGateway
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
@@ -71,6 +74,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             messageProvider = ::deletionMessage
         )
     }
+
+    private val emailChangeCoordinator by lazy {
+        EmailChangeCoordinator(FirebaseEmailChangeGateway(auth))
+    }
+    private val emailChangeInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val _deletionNotice = MutableStateFlow<String?>(null)
     val deletionNotice: StateFlow<String?> = _deletionNotice.asStateFlow()
@@ -316,21 +324,37 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateEmail(newEmail: String, onComplete: (Boolean, String?) -> Unit) {
-        val user = auth.currentUser
-        if (user == null) {
-            onComplete(false, "No user is signed in")
+    fun requestEmailChange(
+        newEmail: String,
+        currentPassword: String?,
+        onComplete: (EmailChangeSupport.Result) -> Unit
+    ) {
+        if (!emailChangeInFlight.compareAndSet(false, true)) {
+            onComplete(EmailChangeSupport.Result.Failed(EmailChangeSupport.Reason.RATE_LIMITED))
             return
         }
-        user.updateEmail(newEmail).addOnCompleteListener { task ->
-            if (task.isSuccessful) {
-                user.reload().addOnCompleteListener { reloadTask ->
-                    _currentUser.value = auth.currentUser
-                    onComplete(true, "Email updated successfully")
-                }
-            } else {
-                val errorMsg = "Failed to update email address"
-                onComplete(false, errorMsg)
+        viewModelScope.launch {
+            val result = try {
+                emailChangeCoordinator.request(newEmail, currentPassword)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                emailChangeInFlight.set(false)
+                throw e
+            } catch (_: Throwable) {
+                EmailChangeSupport.Result.Failed(EmailChangeSupport.Reason.GENERIC)
+            }
+            emailChangeInFlight.set(false)
+            withContext(Dispatchers.Main) { onComplete(result) }
+        }
+    }
+
+    fun refreshCurrentUser(expectedUid: String? = null) {
+        val user = auth.currentUser ?: return
+        if (!expectedUid.isNullOrBlank() && user.uid != expectedUid) return
+        val expected = user.uid
+        user.reload().addOnCompleteListener { task ->
+            val activeUser = auth.currentUser
+            if (task.isSuccessful && activeUser != null && activeUser.uid == expected) {
+                _currentUser.value = activeUser
             }
         }
     }
