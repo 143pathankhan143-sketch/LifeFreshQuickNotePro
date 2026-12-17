@@ -153,9 +153,27 @@ object RemoteLeadMapper {
             deletedAt = deletedAt,
             schemaVersion = schemaVersion,
             deviceId = deviceId,
-            serverVersion = serverVersion
+            serverVersion = serverVersion,
+            contentFingerprint = com.example.sync.SyncConflictKeys.fingerprint(data)
         )
     }
+
+    fun documentIdMatches(docId: String, data: Map<String, Any?>?): Boolean {
+        val value = data?.get("id") ?: return true
+        return value is String && value == docId
+    }
+
+    fun isDraftPayload(data: Map<String, Any?>?): Boolean =
+        parseBoolean(data?.get("isDraft"), false) || parseBoolean(data?.get("draft"), false)
+
+    fun malformedRecord(docId: String, data: Map<String, Any?>?, fingerprintContent: Boolean = true): RemoteLeadRecord =
+        RemoteLeadRecord(
+            id = docId,
+            name = "",
+            mobile = "",
+            schemaVersion = 999,
+            contentFingerprint = if (fingerprintContent) com.example.sync.SyncConflictKeys.fingerprint(data) else null
+        )
 
     fun ownerMatches(data: Map<String, Any?>?, expectedUid: String): Boolean {
         if (expectedUid.isBlank()) return false
@@ -166,6 +184,7 @@ object RemoteLeadMapper {
 
     fun restorableRecord(docId: String, data: Map<String, Any?>?, ownerUid: String? = null): RemoteLeadRecord? {
         if (ownerUid != null && !ownerMatches(data, ownerUid)) return null
+        if (!documentIdMatches(docId, data)) return null
         val record = mapToRemoteLeadRecord(docId, data)
         if (!com.example.sync.DraftSyncPolicy.canRestoreRemote(record.isDraft, record.deleted) || record.schemaVersion > 1 || record.id.isBlank() || record.id != docId || record.name.isBlank()) return null
         val mobile = normalizedMobile(record.mobile) ?: return null
@@ -240,6 +259,7 @@ object RemoteLeadMapper {
         json.put("schemaVersion", record.schemaVersion)
         json.put("deviceId", record.deviceId)
         json.put("serverVersion", record.serverVersion)
+        if (record.contentFingerprint != null) json.put("contentFingerprint", record.contentFingerprint)
         return json.toString()
     }
 
@@ -272,6 +292,15 @@ object RemoteLeadMapper {
         }
         return json.toString()
     }
+
+    fun deleteConflictJson(leadId: String, metadata: LeadSyncMetadataEntity?): String = JSONObject().apply {
+        put("id", leadId)
+        put("deleted", true)
+        put("deletedAt", metadata?.deletedAt ?: JSONObject.NULL)
+        put("localUpdatedAt", metadata?.localUpdatedAt ?: JSONObject.NULL)
+        put("localVersion", metadata?.localVersion ?: JSONObject.NULL)
+        put("serverVersion", metadata?.serverVersion ?: JSONObject.NULL)
+    }.toString()
 
     private fun parseString(value: Any?, default: String): String {
         return when (value) {

@@ -16,13 +16,25 @@ interface SyncDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMutationIgnore(mutation: SyncOutboxEntity): Long
 
-    @Query("SELECT * FROM sync_outbox WHERE ownerUid = :ownerUid AND (state = 'PENDING' OR (state = 'FAILED' AND (nextAttemptAtUtc IS NULL OR nextAttemptAtUtc <= :nowUtc))) ORDER BY createdAtUtc ASC LIMIT :limit")
+    @Query("""SELECT candidate.mutationId, candidate.ownerUid, candidate.entityType, candidate.entityId, candidate.operation,
+        candidate.localVersion, candidate.payloadHash, candidate.state, candidate.attemptCount, candidate.createdAtUtc,
+        candidate.updatedAtUtc, candidate.nextAttemptAtUtc, candidate.lastErrorClass, candidate.lastErrorMessage FROM sync_outbox AS candidate WHERE candidate.ownerUid = :ownerUid
+        AND (candidate.state = 'PENDING' OR (candidate.state = 'FAILED' AND (candidate.nextAttemptAtUtc IS NULL OR candidate.nextAttemptAtUtc <= :nowUtc)))
+        AND NOT EXISTS (SELECT 1 FROM sync_outbox AS older WHERE older.ownerUid = candidate.ownerUid
+            AND older.entityType = candidate.entityType AND older.entityId = candidate.entityId
+            AND older.state IN ('PENDING', 'IN_FLIGHT', 'FAILED')
+            AND (older.createdAtUtc < candidate.createdAtUtc OR (older.createdAtUtc = candidate.createdAtUtc AND older.localVersion < candidate.localVersion)
+                OR (older.createdAtUtc = candidate.createdAtUtc AND older.localVersion = candidate.localVersion AND older.mutationId < candidate.mutationId)))
+        ORDER BY candidate.createdAtUtc ASC, candidate.localVersion ASC, candidate.mutationId ASC LIMIT :limit""")
     suspend fun getReadyPendingMutations(ownerUid: String, nowUtc: Long, limit: Int = 50): List<SyncOutboxEntity>
+
+    @Query("SELECT * FROM sync_outbox WHERE ownerUid = :ownerUid AND mutationId = :mutationId LIMIT 1")
+    suspend fun getMutation(ownerUid: String, mutationId: String): SyncOutboxEntity?
 
     @Query("SELECT * FROM sync_outbox WHERE ownerUid = :ownerUid AND state = :state ORDER BY createdAtUtc ASC")
     suspend fun getMutationsByState(ownerUid: String, state: String): List<SyncOutboxEntity>
 
-    @Query("UPDATE sync_outbox SET state = 'IN_FLIGHT', updatedAtUtc = :updatedAtUtc WHERE ownerUid = :ownerUid AND mutationId IN (:mutationIds)")
+    @Query("UPDATE sync_outbox SET state = 'IN_FLIGHT', updatedAtUtc = :updatedAtUtc WHERE ownerUid = :ownerUid AND mutationId IN (:mutationIds) AND state IN ('PENDING', 'FAILED')")
     suspend fun claimBatch(ownerUid: String, mutationIds: List<String>, updatedAtUtc: Long)
 
     @Query("UPDATE sync_outbox SET state = 'ACKNOWLEDGED', updatedAtUtc = :updatedAtUtc WHERE ownerUid = :ownerUid AND mutationId = :mutationId")
@@ -37,8 +49,31 @@ interface SyncDao {
     @Query("UPDATE sync_outbox SET state = 'PENDING', updatedAtUtc = :updatedAtUtc WHERE ownerUid = :ownerUid AND state = 'IN_FLIGHT'")
     suspend fun resetInFlightMutations(ownerUid: String, updatedAtUtc: Long)
 
+    @Query("UPDATE sync_outbox SET state = 'PENDING', updatedAtUtc = :updatedAtUtc WHERE ownerUid = :ownerUid AND state = 'IN_FLIGHT' AND updatedAtUtc <= :staleBeforeUtc")
+    suspend fun resetStaleInFlightMutations(ownerUid: String, staleBeforeUtc: Long, updatedAtUtc: Long)
+
+    @Query("UPDATE sync_outbox SET state = 'PENDING', updatedAtUtc = :updatedAtUtc WHERE ownerUid = :ownerUid AND mutationId IN (:mutationIds) AND state = 'IN_FLIGHT'")
+    suspend fun releaseClaims(ownerUid: String, mutationIds: List<String>, updatedAtUtc: Long)
+
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND (state = 'PENDING' OR state = 'FAILED' OR state = 'IN_FLIGHT')")
     suspend fun getPendingCount(ownerUid: String): Int
+
+    @Query("""UPDATE sync_outbox SET state = 'ACKNOWLEDGED', updatedAtUtc = :nowUtc WHERE ownerUid = :ownerUid
+        AND entityType = 'LEAD' AND state IN ('PENDING', 'FAILED', 'IN_FLIGHT') AND EXISTS (SELECT 1 FROM lead_sync_metadata AS metadata
+        WHERE metadata.ownerUid = sync_outbox.ownerUid AND metadata.leadId = sync_outbox.entityId AND metadata.localVersion > sync_outbox.localVersion)""")
+    suspend fun acknowledgeStaleMutations(ownerUid: String, nowUtc: Long)
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND state = 'IN_FLIGHT'")
+    suspend fun getInFlightCount(ownerUid: String): Int
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND state = 'FAILED' AND nextAttemptAtUtc > :nowUtc")
+    suspend fun getScheduledBackoffCount(ownerUid: String, nowUtc: Long): Int
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND state = 'FAILED' AND (lastErrorClass IS NULL OR lastErrorClass IN ('NETWORK', 'SERVER', 'RATE_LIMIT', 'AUTH'))")
+    suspend fun getRetryableFailureCount(ownerUid: String): Int
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND state = 'QUARANTINED' AND (lastErrorClass IS NULL OR lastErrorClass != 'LOCAL_DRAFT')")
+    suspend fun getAttentionQuarantineCount(ownerUid: String): Int
 
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerUid = :ownerUid AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED', 'QUARANTINED') AND (lastErrorClass IS NULL OR lastErrorClass != 'LOCAL_DRAFT')")
     suspend fun getUnsyncedOutboxCount(ownerUid: String): Int
@@ -64,8 +99,14 @@ interface SyncDao {
 
     // --- Conflict Operations ---
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertConflict(conflict: SyncConflictEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConflict(conflict: SyncConflictEntity): Long
+
+    @Query("SELECT * FROM sync_conflicts WHERE ownerUid = :ownerUid AND conflictId = :conflictId LIMIT 1")
+    suspend fun getConflict(ownerUid: String, conflictId: String): SyncConflictEntity?
+
+    @Query("UPDATE sync_conflicts SET localPayload = :localPayload, remotePayload = :remotePayload, winner = :winner, reason = :reason WHERE ownerUid = :ownerUid AND conflictId = :conflictId AND resolved = 0")
+    suspend fun refreshUnresolvedConflict(ownerUid: String, conflictId: String, localPayload: String, remotePayload: String, winner: String, reason: String)
 
     @Query("SELECT * FROM sync_conflicts WHERE ownerUid = :ownerUid AND resolved = 0 ORDER BY detectedAtUtc DESC")
     suspend fun getUnresolvedConflicts(ownerUid: String): List<SyncConflictEntity>

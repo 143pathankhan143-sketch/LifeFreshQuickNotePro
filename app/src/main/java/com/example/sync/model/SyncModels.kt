@@ -47,7 +47,9 @@ data class SyncRunSummary(
     val deleted: Int = 0,
     val conflicts: Int = 0,
     val quarantined: Int = 0,
-    val pendingRemaining: Int = 0
+    val pendingRemaining: Int = 0,
+    val retryablePending: Boolean = false,
+    val scheduledBackoff: Int = 0
 )
 
 sealed class SyncRunResult {
@@ -85,7 +87,8 @@ data class RemoteLeadRecord(
     val deletedAt: Long? = null,
     val schemaVersion: Int = 1,
     val deviceId: String = "",
-    val serverVersion: Long = 0L
+    val serverVersion: Long = 0L,
+    val contentFingerprint: String? = null
 )
 
 data class RemoteMutation(
@@ -114,7 +117,8 @@ data class PushItemResult(
     val newServerVersion: Long? = null,
     val remoteUpdatedAt: Long? = null,
     val conflictRecord: RemoteLeadRecord? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val errorClass: SyncErrorClass? = null
 )
 
 data class PushBatchResult(

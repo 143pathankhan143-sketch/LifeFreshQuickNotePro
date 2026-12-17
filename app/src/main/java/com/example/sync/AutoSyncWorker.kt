@@ -36,7 +36,7 @@ class AutoSyncWorker(
                 )
             }
             is SyncRunResult.Partial -> {
-                Result.success(
+                if (result.summary.retryablePending) Result.retry() else Result.success(
                     workDataOf(
                         "pushed" to result.summary.pushed,
                         "pulled" to result.summary.pulled,

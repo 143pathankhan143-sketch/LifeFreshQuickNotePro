@@ -143,6 +143,17 @@ class RemoteLeadMapperTest {
     }
 
     @Test
+    fun malformedFingerprintIsStableAndExplicitNonStringIdsAreRejected() {
+        val first = linkedMapOf<String, Any?>("id" to "id", "name" to "Synthetic", "nested" to mapOf("b" to 2, "a" to 1))
+        val second = linkedMapOf<String, Any?>("nested" to mapOf("a" to 1, "b" to 2), "name" to "Synthetic", "id" to "id")
+        assertEquals(RemoteLeadMapper.mapToRemoteLeadRecord("id", first).contentFingerprint,
+            RemoteLeadMapper.mapToRemoteLeadRecord("id", second).contentFingerprint)
+        assertFalse(RemoteLeadMapper.documentIdMatches("123", mapOf("id" to 123)))
+        assertNull(RemoteLeadMapper.restorableRecord("123", mapOf("id" to 123, "name" to "Synthetic", "mobile" to "9876543210")))
+        assertNull(RemoteLeadMapper.malformedRecord("id", first, fingerprintContent = false).contentFingerprint)
+    }
+
+    @Test
     fun toConflictJson_producesValidJson() {
         val record = RemoteLeadMapper.mapToRemoteLeadRecord(
             "lead_222",
