@@ -1,11 +1,13 @@
 package com.example.sync.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "sync_conflicts")
 data class SyncConflictEntity(
     @PrimaryKey val conflictId: String,
+    @ColumnInfo(defaultValue = "''")
     val ownerUid: String = "",
     val entityType: String,
     val entityId: String,

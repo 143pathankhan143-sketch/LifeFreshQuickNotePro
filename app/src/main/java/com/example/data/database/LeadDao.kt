@@ -17,8 +17,19 @@ interface LeadDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLeads(leads: List<LeadEntity>)
 
+    // No call_logs FK: v18 can contain orphaned history. Explicit lead deletion cleans only
+    // this owner's matching history in the same transaction; unrelated orphans are retained.
+    @Transaction
+    suspend fun deleteLeadById(id: String, ownerUid: String) {
+        deleteCallHistoryForLead(id, ownerUid)
+        deleteLeadRow(id, ownerUid)
+    }
+
+    @Query("DELETE FROM call_logs WHERE ownerUid = :ownerUid AND leadId = :id")
+    suspend fun deleteCallHistoryForLead(id: String, ownerUid: String)
+
     @Query("DELETE FROM leads WHERE id = :id AND ownerUid = :ownerUid")
-    suspend fun deleteLeadById(id: String, ownerUid: String)
+    suspend fun deleteLeadRow(id: String, ownerUid: String)
 
     @Query("SELECT * FROM leads WHERE id = :id AND ownerUid = :ownerUid LIMIT 1")
     suspend fun getLeadById(id: String, ownerUid: String): LeadEntity?

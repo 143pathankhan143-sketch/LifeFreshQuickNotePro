@@ -1,5 +1,6 @@
 package com.example.sync.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -17,6 +18,7 @@ import androidx.room.PrimaryKey
 )
 data class SyncOutboxEntity(
     @PrimaryKey val mutationId: String,
+    @ColumnInfo(defaultValue = "''")
     val ownerUid: String = "",
     val entityType: String,
     val entityId: String,
