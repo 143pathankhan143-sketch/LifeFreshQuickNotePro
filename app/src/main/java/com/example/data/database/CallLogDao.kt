@@ -1,6 +1,10 @@
 package com.example.data.database
 
 import androidx.room.*
+import com.example.data.calls.CallTimestamp
+
+private val newestHistoryFirst = compareByDescending<CallLogEntity> { CallTimestamp.parse(it.callTime) ?: Long.MIN_VALUE }
+    .thenByDescending { it.callTime }.thenBy { it.id }
 
 @Dao
 interface CallLogDao {
@@ -11,11 +15,17 @@ interface CallLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(logs: List<CallLogEntity>)
 
-    @Query("SELECT * FROM call_logs WHERE ownerUid = :ownerUid AND leadId = :leadId ORDER BY callTime DESC LIMIT 50")
-    suspend fun getLogsForLead(ownerUid: String, leadId: String): List<CallLogEntity>
+    @Query("SELECT * FROM call_logs WHERE ownerUid = :ownerUid AND leadId = :leadId")
+    suspend fun getHistoryForLead(ownerUid: String, leadId: String): List<CallLogEntity>
 
-    @Query("SELECT * FROM call_logs WHERE ownerUid = :ownerUid ORDER BY callTime DESC")
-    suspend fun getAllForOwner(ownerUid: String): List<CallLogEntity>
+    // Sort by the parsed instant before limiting; offsets and fractional precision are valid in backups.
+    @Transaction
+    suspend fun getLogsForLead(ownerUid: String, leadId: String): List<CallLogEntity> =
+        getHistoryForLead(ownerUid, leadId).sortedWith(newestHistoryFirst).take(50)
+
+    @Transaction
+    suspend fun getAllForOwner(ownerUid: String): List<CallLogEntity> =
+        getAllForOwnerUnordered(ownerUid).sortedWith(newestHistoryFirst)
 
     @Query("SELECT * FROM call_logs WHERE ownerUid = :ownerUid")
     suspend fun getAllForOwnerUnordered(ownerUid: String): List<CallLogEntity>

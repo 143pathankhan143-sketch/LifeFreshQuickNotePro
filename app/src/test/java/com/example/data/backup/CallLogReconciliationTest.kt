@@ -31,6 +31,15 @@ class CallLogReconciliationTest {
         assertEquals(listOf("another"), result.map { it.id })
     }
 
+    @Test fun equivalentOffsetAndFractionSpellingsDoNotDuplicateHistory() {
+        val existing = log("target", "existing", "target-id", "Synthetic")
+        val source = listOf(
+            log("source", "same-instant", "source-id", "Synthetic").copy(callTime = "2026-12-16T13:30:00.000+05:30"),
+            log("source", "later", "source-id", "Synthetic").copy(callTime = "2026-12-16T08:00:00.001Z")
+        )
+        assertEquals(listOf("later"), CallLogReconciliation.forTarget(source, listOf(existing), "target", mapOf("source-id" to "target-id")).map { it.id })
+    }
+
     @Test fun foreignExistingRowsDoNotBlockAndBlankIdsAreGenerated() {
         val foreign = log("foreign", "same", "target-id", "Same")
         val source = listOf(log("source", "same", "source-id", "Same"), log("source", "", "source-id", "Blank"))

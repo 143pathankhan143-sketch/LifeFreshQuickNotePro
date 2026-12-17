@@ -1,5 +1,6 @@
 package com.example.data.backup
 
+import com.example.data.calls.CallTimestamp
 import com.example.data.database.CallLogEntity
 import com.example.data.database.CallOutcomes
 import com.example.data.database.LeadEntity
@@ -27,7 +28,6 @@ object LocalBackupCodec {
     private val idPattern = Regex("[A-Za-z0-9._:-]{1,128}")
     private val datePattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
     private val timePattern = Regex("[0-9]{2}:[0-9]{2}")
-    private val isoPattern = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\\.([0-9]{1,3}))?(Z|[+-][0-9]{2}:?[0-9]{2})")
 
     data class Record(val lead: LeadEntity, val logs: List<CallLogEntity>)
     data class Parsed(val version: Int, val total: Int, val records: List<Record>, val invalid: Int)
@@ -240,10 +240,11 @@ object LocalBackupCodec {
             val note = string(log, "note", "", 200)
             val suppliedId = string(log, "id", "", 128).trim()
             if (suppliedId.isNotEmpty() && (!idPattern.matches(suppliedId) || suppliedId == "." || suppliedId == "..")) invalid()
-            val signature = "$time|$outcome|$note"
+            val signature = "${CallTimestamp.key(time)}|$outcome|$note"
             if (signature in seen) continue
             seen.add(signature)
-            val id = suppliedId.ifEmpty { UUID.nameUUIDFromBytes("$leadId|$signature".toByteArray(Charsets.UTF_8)).toString() }
+            // Preserve legacy generated IDs for the original spelling, while deduplicating equivalent instants.
+            val id = suppliedId.ifEmpty { UUID.nameUUIDFromBytes("$leadId|$time|$outcome|$note".toByteArray(Charsets.UTF_8)).toString() }
             if (!ids.add(id)) invalid()
             logs.add(CallLogEntity(owner, id, leadId, time, outcome, note))
         }
@@ -297,16 +298,7 @@ object LocalBackupCodec {
 
     private fun validTime(value: String): Boolean = timePattern.matches(value) && value.substring(0, 2).toInt() in 0..23 && value.substring(3, 5).toInt() in 0..59
 
-    private fun validIso(value: String): Boolean {
-        val match = isoPattern.matchEntire(value) ?: return false
-        val parts = match.groupValues
-        if (!validDate("${parts[1]}-${parts[2]}-${parts[3]}")) return false
-        if (parts[4].toInt() !in 0..23 || parts[5].toInt() !in 0..59 || parts[6].toInt() !in 0..59) return false
-        val zone = parts[8]
-        if (zone == "Z") return true
-        val offset = zone.removePrefix("+").removePrefix("-").replace(":", "")
-        return offset.length == 4 && offset.substring(0, 2).toInt() in 0..18 && offset.substring(2, 4).toInt() in 0..59 && (offset.substring(0, 2).toInt() != 18 || offset.substring(2, 4).toInt() == 0)
-    }
+    private fun validIso(value: String): Boolean = CallTimestamp.parse(value) != null
 
     private fun validateNesting(text: String) {
         var depth = 0

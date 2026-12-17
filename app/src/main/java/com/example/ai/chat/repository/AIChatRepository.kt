@@ -78,7 +78,7 @@ interface AIChatRepository {
      * appended to the system instruction before every request. Null (or an
      * empty result) means the snapshot is simply not sent.
      */
-    fun setCrmSnapshotProvider(provider: (() -> String)?)
+    fun setCrmSnapshotProvider(provider: (suspend () -> String)?)
     /**
      * Handles action types that execute directly without a confirmation card
      * (ARCHIVE, WHATSAPP). Card-based types (CONFIRM, DRAFT, STATUS, UPDATE,
@@ -109,7 +109,7 @@ class DefaultAIChatRepository(
     }
 
     @Volatile
-    private var crmSnapshotProvider: (() -> String)? = null
+    private var crmSnapshotProvider: (suspend () -> String)? = null
 
     @Volatile
     private var directActionHandler: ((LeadAction) -> Unit)? = null
@@ -256,14 +256,18 @@ class DefaultAIChatRepository(
         // the current leads (a failing provider never breaks the chat).
         val snapshot = try {
             crmSnapshotProvider?.invoke().orEmpty()
-        } catch (t: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             ""
         }
         // Web search (Tavily) runs BEFORE the main request when the user's
         // message looks like a search ask; any failure degrades to "".
         val searchContext = try {
             buildSearchContext(messages)
-        } catch (t: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             ""
         }
         val agentBlock = if (isAgentModeOn()) agentModeInstruction else ""
@@ -274,7 +278,7 @@ class DefaultAIChatRepository(
         )
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (t: Throwable) {
+    } catch (_: Exception) {
         AIProviderResult.Failure(
             providerName = "Router",
             errorMessage = "I'm sorry, something went wrong while contacting the AI service. Please try again.",
@@ -513,7 +517,7 @@ class DefaultAIChatRepository(
         return list
     }
 
-    override fun setCrmSnapshotProvider(provider: (() -> String)?) {
+    override fun setCrmSnapshotProvider(provider: (suspend () -> String)?) {
         crmSnapshotProvider = if (ReleaseFeatureFlags.AI_FEATURES_ENABLED) provider else null
     }
 

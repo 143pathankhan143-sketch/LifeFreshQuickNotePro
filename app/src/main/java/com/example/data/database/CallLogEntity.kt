@@ -21,7 +21,7 @@ data class CallLogEntity(
     val ownerUid: String = "",
     val id: String,
     val leadId: String,
-    val callTime: String,          // same ISO format as LeadEntity.lastCall
+    val callTime: String,          // ISO-8601 instant with explicit zone; same format as LeadEntity.lastCall
     val outcome: String,           // "answered", "no_answer", "callback"
     val note: String = ""
 )

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.example.R
+import com.example.data.calls.CallTimestamp
 import com.example.data.database.LeadEntity
 import com.example.ui.viewmodel.CRMViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1293,14 +1294,6 @@ fun LeadCardItem(
 }
 
 // Helpers
-private val isoParserThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
-    override fun initialValue(): SimpleDateFormat {
-        val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-        parser.timeZone = TimeZone.getTimeZone("UTC")
-        return parser
-    }
-}
-
 private val isoFormatterThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
     override fun initialValue(): SimpleDateFormat {
         return SimpleDateFormat("dd-MMM-yyyy HH:mm", Locale.getDefault())
@@ -1332,14 +1325,11 @@ private val timeFormatterThreadLocal = object : ThreadLocal<SimpleDateFormat>() 
 }
 
 private fun formatIsoString(isoString: String): String {
-    return try {
-        val parser = isoParserThreadLocal.get()!!
-        val date = parser.parse(isoString) ?: return ""
-        val formatter = isoFormatterThreadLocal.get()!!
-        formatter.format(date)
-    } catch (e: Exception) {
-        isoString
-    }
+    if (isoString.isBlank()) return ""
+    val millis = CallTimestamp.parse(isoString) ?: return isoString
+    val formatter = isoFormatterThreadLocal.get()!!
+    formatter.timeZone = TimeZone.getDefault()
+    return formatter.format(Date(millis))
 }
 
 private fun formatDateStr(dateStr: String): String {

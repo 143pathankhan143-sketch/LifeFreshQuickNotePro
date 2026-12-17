@@ -1,5 +1,6 @@
 package com.example.data.backup
 
+import com.example.data.calls.CallTimestamp
 import com.example.data.database.CallLogEntity
 import java.util.UUID
 import java.util.Locale
@@ -8,7 +9,7 @@ import java.util.Locale
 object CallLogReconciliation {
     private data class Signature(val leadId: String, val callTime: String, val outcome: String, val note: String)
 
-    private fun signature(log: CallLogEntity) = Signature(log.leadId, log.callTime, log.outcome.trim().lowercase(Locale.ROOT), log.note)
+    private fun signature(log: CallLogEntity) = Signature(log.leadId, CallTimestamp.key(log.callTime), log.outcome.trim().lowercase(Locale.ROOT), log.note)
 
     fun forTarget(
         source: List<CallLogEntity>,
