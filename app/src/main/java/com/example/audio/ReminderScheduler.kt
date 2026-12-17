@@ -1,14 +1,12 @@
 package com.example.audio
 
 import android.app.AlarmManager
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.example.util.SafeDiagnostics as Log
-import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.data.ActiveAccountStore
 import com.example.data.database.AppDatabase
@@ -16,7 +14,6 @@ import com.example.data.database.LeadEntity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -50,51 +47,44 @@ object ReminderScheduler {
                 val db = AppDatabase.getDatabase(appContext)
                 val leads = db.leadDao.getAllLeadsList(ownerUid)
                 Log.d(TAG, "Rescheduling pending alarms for active owner")
-                val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                val repo = com.example.data.repository.LeadRepository(
+                    db.leadDao,
+                    com.example.sync.LeadSyncMutationCoordinator(
+                        appContext, db, db.leadDao, db.leadSyncMetadataDao, db.syncDao
+                    )
+                )
                 val now = System.currentTimeMillis()
                 for (lead in leads) {
                     if (lead.ownerUid == ownerUid && lead.reminderStatus == "Pending" && lead.reminderDate.isNotEmpty() && lead.reminderTime.isNotEmpty()) {
                         try {
-                            val triggerDate = sdf.parse("${lead.reminderDate} ${lead.reminderTime}")
-                            val triggerTimeMs = triggerDate?.time ?: 0L
-                            if (triggerTimeMs <= now && lead.reminderRepeat != "none") {
+                            val triggerTimeMs = ReminderPolicy.parseReminderDateTime(lead.reminderDate, lead.reminderTime)
+                            if (triggerTimeMs == null) {
+                                Log.e(TAG, "Skipping reminder with unparseable date/time for lead ${lead.id}")
+                                continue
+                            }
+                            val isRepeating = ReminderPolicy.normalizeRepeat(lead.reminderRepeat) != "none"
+                            if (triggerTimeMs <= now && isRepeating) {
                                 // Repeating reminder whose time has passed (phone was off,
                                 // app closed, etc.): roll forward to the next future cycle
                                 // instead of marking it Missed.
-                                var candidate = Pair(lead.reminderDate, lead.reminderTime)
-                                var guard = 0
-                                while (guard < 400) {
-                                    val next = nextRepeatOccurrence(candidate.first, candidate.second, lead.reminderRepeat) ?: break
-                                    val nextMs = sdf.parse("${next.first} ${next.second}")?.time ?: break
-                                    if (nextMs > now) {
-                                        candidate = next
-                                        break
-                                    }
-                                    candidate = next
-                                    guard++
-                                }
-                                val rolledLead = lead.copy(
-                                    reminderDate = candidate.first,
-                                    reminderTime = candidate.second,
-                                    reminderStatus = "Pending"
+                                val next = ReminderPolicy.nextRecurringOccurrence(
+                                    lead.reminderDate, lead.reminderTime, lead.reminderRepeat, now
                                 )
-                                val repo = com.example.data.repository.LeadRepository(
-                                    db.leadDao,
-                                    com.example.sync.LeadSyncMutationCoordinator(
-                                        appContext, db, db.leadDao, db.leadSyncMetadataDao, db.syncDao
+                                if (next != null) {
+                                    val rolledLead = lead.copy(
+                                        reminderDate = next.first,
+                                        reminderTime = next.second,
+                                        reminderStatus = "Pending",
+                                        reminderUpdatedAt = now
                                     )
-                                )
-                                repo.insertLead(rolledLead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
-                                scheduleReminder(appContext, rolledLead)
-                                Log.d(TAG, "Rolled repeating reminder")
+                                    repo.insertLead(rolledLead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
+                                    scheduleReminder(appContext, rolledLead)
+                                    Log.d(TAG, "Rolled repeating reminder to ${next.first} ${next.second}")
+                                } else {
+                                    Log.e(TAG, "Repeating reminder for lead ${lead.id} could not be advanced; leaving unchanged")
+                                }
                             } else if (triggerTimeMs <= now) {
                                 val updatedLead = lead.copy(reminderStatus = "Missed")
-                                val repo = com.example.data.repository.LeadRepository(
-                                    db.leadDao,
-                                    com.example.sync.LeadSyncMutationCoordinator(
-                                        appContext, db, db.leadDao, db.leadSyncMetadataDao, db.syncDao
-                                    )
-                                )
                                 repo.insertLead(updatedLead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
                                 Log.d(TAG, "Marked stale past reminder as Missed")
                             } else {
@@ -213,11 +203,39 @@ object ReminderScheduler {
         cancelReminder(appContext, lead.ownerUid, lead.id)
 
         if (lead.reminderStatus == "Pending" && lead.reminderDate.isNotEmpty() && lead.reminderTime.isNotEmpty()) {
-            val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
             try {
-                val triggerDate = sdf.parse("${lead.reminderDate} ${lead.reminderTime}")
-                val triggerTimeMs = triggerDate?.time ?: 0L
                 val now = System.currentTimeMillis()
+                var effectiveLead = lead
+                var triggerTimeMs = ReminderPolicy.parseReminderDateTime(effectiveLead.reminderDate, effectiveLead.reminderTime)
+                    ?: run {
+                        Log.e(TAG, "Failed to parse reminder date/time (strict): ${effectiveLead.reminderDate} ${effectiveLead.reminderTime}")
+                        return ScheduleResult.FAILED
+                    }
+                val isRepeating = ReminderPolicy.normalizeRepeat(effectiveLead.reminderRepeat) != "none"
+
+                if (triggerTimeMs <= now && isRepeating) {
+                    // Stale repeating reminder (device was off, app killed, time changed):
+                    // roll forward to the next valid future occurrence instead of dropping it.
+                    val next = ReminderPolicy.nextRecurringOccurrence(
+                        effectiveLead.reminderDate, effectiveLead.reminderTime, effectiveLead.reminderRepeat, now
+                    )
+                    if (next != null) {
+                        effectiveLead = effectiveLead.copy(
+                            reminderDate = next.first,
+                            reminderTime = next.second,
+                            reminderStatus = "Pending",
+                            reminderUpdatedAt = now
+                        )
+                        triggerTimeMs = ReminderPolicy.parseReminderDateTime(next.first, next.second)
+                            ?: run {
+                                Log.e(TAG, "Rolled reminder did not re-parse: ${next.first} ${next.second}")
+                                return ScheduleResult.FAILED
+                            }
+                        persistReminderStateBestEffort(appContext, effectiveLead)
+                        Log.d(TAG, "Rolled stale repeating reminder to ${next.first} ${next.second}")
+                    }
+                }
+                val schedulingLead = effectiveLead
 
                 val sdfAudit = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
                 Log.d("TIMING_AUDIT", "Alarm scheduled: ${sdfAudit.format(Date(triggerTimeMs))} (triggerEpoch: $triggerTimeMs)")
@@ -233,7 +251,7 @@ object ReminderScheduler {
                         putExtra("lead_id", lead.id)
                     }
 
-                    val requestCode = ("${lead.ownerUid}:${lead.id}:$actionName").hashCode()
+                    val requestCode = ReminderPolicy.alarmRequestCode(schedulingLead.ownerUid, schedulingLead.id, actionName)
                     val pendingIntent = PendingIntent.getBroadcast(
                         appContext,
                         requestCode,
@@ -300,22 +318,7 @@ object ReminderScheduler {
                     }
                 } else {
                     Log.d(TAG, "Reminder trigger is in the past")
-                    schedulerScope.launch(Dispatchers.IO) {
-                        try {
-                            val db = AppDatabase.getDatabase(appContext)
-                            val updatedLead = lead.copy(reminderStatus = "Missed")
-                            val repo = com.example.data.repository.LeadRepository(
-                                db.leadDao,
-                                com.example.sync.LeadSyncMutationCoordinator(
-                                    appContext, db, db.leadDao, db.leadSyncMetadataDao, db.syncDao
-                                )
-                            )
-                            repo.insertLead(updatedLead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
-                            Log.d(TAG, "Updated stale past reminder to Missed")
-                        } catch (e: Exception) {
-                            Log.e(TAG, "scheduleReminder: Failed to update past reminder status to Missed", e)
-                        }
-                    }
+                    persistReminderStateBestEffort(appContext, schedulingLead.copy(reminderStatus = "Missed"))
                     return ScheduleResult.FAILED
                 }
             } catch (e: Exception) {
@@ -327,30 +330,43 @@ object ReminderScheduler {
     }
 
     /**
-     * Computes the next occurrence of a repeating reminder.
-     * daily = +1 day, weekly = +7 days, monthly = +1 calendar month
-     * (Calendar clamps day-of-month, e.g. Jan 31 -> Feb 28).
-     * Returns Pair(date "yyyy-MM-dd", time "HH:mm"), or null when the
-     * input is not a full reminder or the repeat value is not known.
+     * Best-effort, off-thread persistence of a reminder state transition
+     * (roll-forward or Missed). Scheduling itself never depends on this write
+     * succeeding; boot/start recovery re-derives state from the stored lead.
+     */
+    private fun persistReminderStateBestEffort(appContext: Context, lead: LeadEntity) {
+        schedulerScope.launch(Dispatchers.IO) {
+            try {
+                val db = AppDatabase.getDatabase(appContext)
+                val repo = com.example.data.repository.LeadRepository(
+                    db.leadDao,
+                    com.example.sync.LeadSyncMutationCoordinator(
+                        appContext, db, db.leadDao, db.leadSyncMetadataDao, db.syncDao
+                    )
+                )
+                repo.insertLead(lead, com.example.sync.LeadWriteOrigin.SYSTEM_REMINDER)
+                Log.d(TAG, "Persisted reminder state: ${lead.reminderStatus} for lead ${lead.id}")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to persist reminder state for lead ${lead.id}", e)
+            }
+        }
+    }
+
+    /**
+     * Computes the next occurrence of a repeating reminder, strictly in the
+     * future. The anchor is the stored date/time; occurrence k is anchor + k
+     * intervals, so month-end and leap-day semantics never drift (Jan 31
+     * advances to the last day of each month). Local time of day is preserved
+     * across DST and timezone changes.
+     *
+     * daily = +1 day, weekly = +7 days, monthly = +1 calendar month.
+     * Returns Pair(date "yyyy-MM-dd", time "HH:mm"), or null when the input
+     * is invalid, the repeat value is not known, or no future occurrence can
+     * be found within a safe bound.
      */
     fun nextRepeatOccurrence(date: String, time: String, repeat: String): Pair<String, String>? {
         if (date.isEmpty() || time.isEmpty()) return null
-        val calendar = Calendar.getInstance()
-        try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { isLenient = false }
-            calendar.time = sdf.parse("$date $time") ?: return null
-        } catch (e: Exception) {
-            return null
-        }
-        when (repeat.trim().lowercase(Locale.ROOT)) {
-            "daily" -> calendar.add(Calendar.DAY_OF_MONTH, 1)
-            "weekly" -> calendar.add(Calendar.WEEK_OF_YEAR, 1)
-            "monthly" -> calendar.add(Calendar.MONTH, 1)
-            else -> return null
-        }
-        val outDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(calendar.time)
-        val outTime = SimpleDateFormat("HH:mm", Locale.US).format(calendar.time)
-        return Pair(outDate, outTime)
+        return ReminderPolicy.nextRecurringOccurrence(date, time, repeat, System.currentTimeMillis())
     }
 
     fun cancelReminder(context: Context, ownerUid: String, leadId: String) {
@@ -367,17 +383,24 @@ object ReminderScheduler {
                     putExtra("owner_uid", ownerUid)
                     putExtra("lead_id", leadId)
                 }
-                val requestCode = ("$ownerUid:$leadId:$actionName").hashCode()
-                val pendingIntent = PendingIntent.getBroadcast(
-                    appContext,
-                    requestCode,
-                    intent,
-                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                // Cancel both the current (SHA-256) and the pre-A4-01 (hashCode)
+                // request codes so alarms scheduled by older builds are also cleared.
+                val requestCodes = listOf(
+                    ReminderPolicy.alarmRequestCode(ownerUid, leadId, actionName),
+                    ReminderPolicy.legacyAlarmRequestCode(ownerUid, leadId, actionName)
                 )
-                if (pendingIntent != null) {
-                    alarmManager.cancel(pendingIntent)
-                    pendingIntent.cancel()
-                    Log.d(TAG, "Alarm canceled")
+                for (requestCode in requestCodes) {
+                    val pendingIntent = PendingIntent.getBroadcast(
+                        appContext,
+                        requestCode,
+                        intent,
+                        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    if (pendingIntent != null) {
+                        alarmManager.cancel(pendingIntent)
+                        pendingIntent.cancel()
+                        Log.d(TAG, "Alarm canceled (requestCode=$requestCode)")
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -409,10 +432,15 @@ object ReminderScheduler {
         }
     }
 
+    /**
+     * Clears only the alarm reminder notification for this app, instead of
+     * [NotificationManager.cancelAll], so unrelated notifications belonging to
+     * the outgoing session are left untouched.
+     */
     fun clearNotificationsForUser(context: Context, ownerUid: String) {
         val appContext = context.applicationContext
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.cancelAll()
+        manager.cancel(AlarmService.NOTIFICATION_ID)
     }
 
     fun rescheduleAllReminders(context: Context, leads: List<LeadEntity>) {

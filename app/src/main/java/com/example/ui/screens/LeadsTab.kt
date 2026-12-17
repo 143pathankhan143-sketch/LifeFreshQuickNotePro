@@ -545,10 +545,9 @@ fun LeadsTab(
                                         { _, h, min ->
                                             val selectedTime = String.format(Locale.US, "%02d:%02d", h, min)
                                             try {
-                                                val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                                                val selectedDateTime = sdf.parse("$selectedDate $selectedTime")
+                                                val selectedMillis = com.example.audio.ReminderPolicy.parseReminderDateTime(selectedDate, selectedTime)
                                                 val now = System.currentTimeMillis()
-                                                if (selectedDateTime != null && selectedDateTime.time > now) {
+                                                if (selectedMillis != null && selectedMillis > now) {
                                                     val success = viewModel.reactivateReminder(lead.id, selectedDate, selectedTime)
                                                     if (success) {
                                                         Toast.makeText(context, context.getString(R.string.leads_reactivated_toast, selectedDate, selectedTime), Toast.LENGTH_SHORT).show()

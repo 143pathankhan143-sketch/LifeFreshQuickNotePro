@@ -10,14 +10,16 @@ import com.example.data.database.AppDatabase
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
 class AlarmReceiver : BroadcastReceiver() {
     private val TAG = "AlarmReceiver"
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private fun logDebug(tag: String, message: String) {
         if (BuildConfig.DEBUG) {
@@ -66,7 +68,11 @@ class AlarmReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         scope.launch {
+            // goAsync() must report completion within the platform deadline;
+            // bound the work and always finish in finally.
             try {
+                val completed = withTimeoutOrNull(9_000L) {
+                try {
                 val db = AppDatabase.getDatabase(context.applicationContext)
                 val lead = db.leadDao.getLeadById(leadId, ownerUid)
                 if (lead == null || lead.ownerUid != ownerUid) {
@@ -172,8 +178,15 @@ class AlarmReceiver : BroadcastReceiver() {
                         ReminderScheduler.activeRingingLead.value = null
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing AlarmReceiver action $action", e)
+            }
+            }
+                if (completed == null) {
+                    Log.w(TAG, "AlarmReceiver action $action did not complete within 9s")
+                }
             } finally {
                 pendingResult.finish()
             }

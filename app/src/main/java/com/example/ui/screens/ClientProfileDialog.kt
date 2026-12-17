@@ -1369,14 +1369,9 @@ private fun getRelativeTimeString(timestamp: Long): String {
 
 private fun isReminderOverdue(lead: LeadEntity): Boolean {
     if (lead.reminderDate.isEmpty()) return false
-    return try {
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-        val reminderTimeVal = lead.reminderTime.ifEmpty { "12:00" }
-        val date = sdf.parse("${lead.reminderDate} $reminderTimeVal")
-        date != null && date.time < System.currentTimeMillis()
-    } catch (e: Exception) {
-        false
-    }
+    val reminderTimeVal = lead.reminderTime.ifEmpty { "12:00" }
+    val triggerMillis = com.example.audio.ReminderPolicy.parseReminderDateTime(lead.reminderDate, reminderTimeVal)
+    return triggerMillis != null && triggerMillis < System.currentTimeMillis()
 }
 
 @Composable
