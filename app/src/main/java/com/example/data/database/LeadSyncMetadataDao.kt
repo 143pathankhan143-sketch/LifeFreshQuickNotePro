@@ -15,6 +15,11 @@ interface LeadSyncMetadataDao {
     @Query("SELECT * FROM lead_sync_metadata WHERE leadId = :leadId AND ownerUid = :ownerUid LIMIT 1")
     suspend fun getByLeadId(leadId: String, ownerUid: String): LeadSyncMetadataEntity?
 
+    @Query("""SELECT leadId FROM lead_sync_metadata WHERE ownerUid = :ownerUid AND deleted = 1
+        UNION SELECT entityId FROM sync_outbox WHERE ownerUid = :ownerUid AND entityType = 'LEAD'
+        AND operation = 'DELETE' AND state IN ('PENDING', 'IN_FLIGHT', 'FAILED')""")
+    suspend fun getDeletedOrPendingLeadIds(ownerUid: String): List<String>
+
     @Query("SELECT * FROM lead_sync_metadata WHERE leadId = :leadId AND ownerUid = :ownerUid LIMIT 1")
     fun observeByLeadId(leadId: String, ownerUid: String): Flow<LeadSyncMetadataEntity?>
 

@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import android.os.Build
 import android.os.PowerManager
@@ -116,14 +117,42 @@ fun SettingsTab(
     var backupProgressStatus by remember { mutableStateOf<String?>(null) }
     var restoreProgressStatus by remember { mutableStateOf<String?>(null) }
     var localExportProgressStatus by remember { mutableStateOf<String?>(null) }
+    var localShareProgressStatus by remember { mutableStateOf<String?>(null) }
     var localImportProgressStatus by remember { mutableStateOf<String?>(null) }
-    var localImportOwnerUid by remember { mutableStateOf<String?>(null) }
-    val activeOperationProgress = backupProgressStatus ?: restoreProgressStatus ?: localExportProgressStatus ?: localImportProgressStatus ?: progressStatus
+    var localExportOwnerUid by rememberSaveable { mutableStateOf<String?>(null) }
+    var localShareOwnerUid by rememberSaveable { mutableStateOf<String?>(null) }
+    var localImportConfirmOwnerUid by rememberSaveable { mutableStateOf<String?>(null) }
+    var localImportPickerOwnerUid by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeOperationProgress = backupProgressStatus ?: restoreProgressStatus ?: localExportProgressStatus ?: localShareProgressStatus ?: localImportProgressStatus ?: progressStatus
+
+    fun currentBackupOwner(): String? = runCatching {
+        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    fun requireBackupOwner(expectedOwner: String?) {
+        if (expectedOwner.isNullOrBlank() || currentBackupOwner() != expectedOwner) {
+            throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
+        }
+    }
 
     var successDialogMsg by remember { mutableStateOf<String?>(null) }
     var successDialogTimestamp by remember { mutableStateOf<String?>(null) }
+    var successDialogDescription by remember { mutableStateOf<String?>(null) }
     var errorDialogMsg by remember { mutableStateOf<String?>(null) }
     var errorDialogGuidance by remember { mutableStateOf<String?>(null) }
+    var errorDialogLocalBackup by remember { mutableStateOf(false) }
+
+    fun showLocalBackupError(title: Int, guidance: String) {
+        errorDialogMsg = context.getString(title)
+        errorDialogGuidance = guidance
+        errorDialogLocalBackup = true
+    }
+
+    fun showLocalBackupSuccess(title: Int, detail: String) {
+        successDialogMsg = context.getString(title)
+        successDialogTimestamp = detail
+        successDialogDescription = context.getString(R.string.backup_local_success)
+    }
 
     var showCloudBackupConfirm by remember { mutableStateOf(false) }
     var showDeleteCloudBackupConfirm by remember { mutableStateOf(false) }
@@ -135,8 +164,16 @@ fun SettingsTab(
             cloudRestoreConfirmOwnerUid = null
         }
     }
-    var showLocalExportConfirm by remember { mutableStateOf(false) }
-    var showLocalImportConfirm by remember { mutableStateOf(false) }
+    val showLocalExportConfirm = localExportOwnerUid != null
+    val showLocalShareConfirm = localShareOwnerUid != null
+    val showLocalImportConfirm = localImportConfirmOwnerUid != null
+    LaunchedEffect(currentUser?.uid) {
+        val uid = currentUser?.uid
+        if (localExportOwnerUid != null && localExportOwnerUid != uid) localExportOwnerUid = null
+        if (localShareOwnerUid != null && localShareOwnerUid != uid) localShareOwnerUid = null
+        if (localImportConfirmOwnerUid != null && localImportConfirmOwnerUid != uid) localImportConfirmOwnerUid = null
+        if (localImportPickerOwnerUid != null && localImportPickerOwnerUid != uid) localImportPickerOwnerUid = null
+    }
     var showLegacyClaimConfirm by remember { mutableStateOf(false) }
     var legacyLeadCount by remember { mutableStateOf(0) }
     var showBackupSuccessCard by remember { mutableStateOf(false) }
@@ -153,6 +190,9 @@ fun SettingsTab(
     var showSyncDetailsDialog by remember { mutableStateOf(false) }
     var isSyncingNow by remember { mutableStateOf(false) }
     val isOperationRunning = activeOperationProgress != null || isSyncingNow
+    fun localBackupBusy(): Boolean = backupProgressStatus != null || restoreProgressStatus != null ||
+        localExportProgressStatus != null || localShareProgressStatus != null || localImportProgressStatus != null ||
+        progressStatus != null || isSyncingNow
     val pendingUploadsCount = remember { mutableStateOf(0) }
     val unresolvedConflictsCount = remember { mutableStateOf(0) }
     var lastSyncError by remember { mutableStateOf(currentUser?.uid?.let { syncPreferences.getLastSyncError(it) }) }
@@ -181,45 +221,58 @@ fun SettingsTab(
         }
     }
 
-    // JSON file backup launcher
+    // JSON file backup launcher. Consume the saved owner once, before any async work.
     val backupFilePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                localImportProgressStatus = context.getString(R.string.backup_progress_preparing)
-                try {
-                    val inputStr = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { stream -> com.example.data.backup.LocalBackupCodec.readBounded(stream) }
-                            ?: throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.INVALID_JSON)
+        val expectedOwner = localImportPickerOwnerUid
+        localImportPickerOwnerUid = null
+        if (uri == null || localImportProgressStatus != null) return@rememberLauncherForActivityResult
+        if (localBackupBusy()) {
+            showLocalBackupError(R.string.backup_import_error, context.getString(R.string.backup_operation_busy))
+            return@rememberLauncherForActivityResult
+        }
+        if (expectedOwner.isNullOrBlank()) {
+            showLocalBackupError(R.string.backup_import_error, com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context))
+            return@rememberLauncherForActivityResult
+        }
+        localImportProgressStatus = context.getString(R.string.backup_progress_preparing)
+        coroutineScope.launch {
+            try {
+                requireBackupOwner(expectedOwner)
+                val inputStr = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    requireBackupOwner(expectedOwner)
+                    val ioContext = kotlinx.coroutines.currentCoroutineContext()
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        com.example.data.backup.LocalBackupCodec.readBounded(stream) { ioContext.ensureActive(); requireBackupOwner(expectedOwner) }
                     }
-                    if (localImportOwnerUid.isNullOrBlank()) throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.ACCOUNT_CHANGED)
-                    localImportProgressStatus = context.getString(R.string.backup_progress_restoring)
-                    val result = viewModel.importBackupJson(inputStr, localImportOwnerUid)
-                    val summary = result.summary(context)
-                    localImportProgressStatus = context.getString(R.string.backup_progress_finalizing)
-                    localImportProgressStatus = null
-                    
-                    if (!result.success) {
-                        errorDialogMsg = context.getString(R.string.backup_import_failed)
-                        errorDialogGuidance = com.example.data.backup.backupErrorMessage(result.error, context)
-                    } else {
-                        successDialogMsg = context.getString(if (result.invalid > 0) R.string.backup_import_warning else R.string.backup_import_success)
-                        successDialogTimestamp = context.getString(R.string.backup_import_time, summary, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: com.example.data.backup.BackupException) {
-                    localImportProgressStatus = null
-                    errorDialogMsg = context.getString(R.string.backup_import_error)
-                    errorDialogGuidance = com.example.data.backup.backupErrorMessage(e.error, context)
-                } catch (_: Exception) {
-                    localImportProgressStatus = null
-                    errorDialogMsg = context.getString(R.string.backup_import_error)
-                    errorDialogGuidance = context.getString(R.string.backup_read_failed)
-                } finally {
-                    localImportProgressStatus = null
+                        ?: throw com.example.data.backup.BackupException(com.example.data.backup.BackupError.INVALID_JSON)
                 }
+                requireBackupOwner(expectedOwner)
+                localImportProgressStatus = context.getString(R.string.backup_progress_restoring)
+                val result = viewModel.importBackupJson(inputStr, expectedOwner)
+                if ((result.error == com.example.data.backup.BackupError.ACCOUNT_CHANGED || currentBackupOwner() != expectedOwner) &&
+                    (result.imported > 0 || result.importedCallLogs > 0)) {
+                    showLocalBackupError(R.string.backup_import_warning, context.getString(R.string.backup_import_account_changed_after_commit))
+                    return@launch
+                }
+                requireBackupOwner(expectedOwner)
+                localImportProgressStatus = context.getString(R.string.backup_progress_finalizing)
+                if (!result.success) {
+                    showLocalBackupError(R.string.backup_import_failed, com.example.data.backup.backupErrorMessage(result.error, context))
+                } else {
+                    val summary = result.summary(context)
+                    showLocalBackupSuccess(if (result.invalid > 0 || result.conflicts > 0) R.string.backup_import_warning else R.string.backup_import_success,
+                        context.getString(R.string.backup_import_time, summary, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: com.example.data.backup.BackupException) {
+                showLocalBackupError(R.string.backup_import_error, com.example.data.backup.backupErrorMessage(e.error, context))
+            } catch (_: Exception) {
+                showLocalBackupError(R.string.backup_import_error, context.getString(R.string.backup_read_failed))
+            } finally {
+                localImportProgressStatus = null
             }
         }
     }
@@ -232,6 +285,11 @@ fun SettingsTab(
             activeSubScreen = null
         }
         onActiveSubScreenChange(activeSubScreen)
+        if (activeSubScreen == "cloud") {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.example.data.backup.SecureExportFiles.cleanupOldJsonShares(context) }
+            }
+        }
     }
 
     LaunchedEffect(activeSubScreenParam) {
@@ -1339,14 +1397,13 @@ fun SettingsTab(
                             icon = Icons.Default.FileUpload,
                             testTag = "btn_export_backup",
                             onClick = {
-                                if (currentUser == null || currentUser?.uid.isNullOrBlank()) {
-                                    errorDialogMsg = context.getString(R.string.backup_import_error)
-                                    errorDialogGuidance = com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context)
-                                } else if (allLeadsList.isEmpty()) {
-                                    infoDialogTitle = context.getString(R.string.settings_nothing_to_backup)
-                                    infoDialogMessage = context.getString(R.string.settings_nothing_to_backup_desc)
-                                } else {
-                                    showLocalExportConfirm = true
+                                if (!localBackupBusy() && localImportPickerOwnerUid == null && localExportOwnerUid == null && localShareOwnerUid == null && localImportConfirmOwnerUid == null) {
+                                    val owner = currentBackupOwner()
+                                    if (owner == null) {
+                                        showLocalBackupError(R.string.backup_export_error, com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context))
+                                    } else {
+                                        localExportOwnerUid = owner
+                                    }
                                 }
                             }
                         )
@@ -1357,7 +1414,16 @@ fun SettingsTab(
                             subtitle = stringResource(R.string.settings_import_sub),
                             icon = Icons.Default.FileDownload,
                             testTag = "btn_import_backup",
-                            onClick = { showLocalImportConfirm = true }
+                            onClick = {
+                                if (!localBackupBusy() && localImportPickerOwnerUid == null && localExportOwnerUid == null && localShareOwnerUid == null && localImportConfirmOwnerUid == null) {
+                                    val owner = currentBackupOwner()
+                                    if (owner == null) {
+                                        showLocalBackupError(R.string.backup_import_error, com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context))
+                                    } else {
+                                        localImportConfirmOwnerUid = owner
+                                    }
+                                }
+                            }
                         )
 
                         if (!isGuest && legacyLeadCount > 0) {
@@ -1377,29 +1443,12 @@ fun SettingsTab(
                             icon = Icons.Default.Share,
                             testTag = "btn_share_backup",
                             onClick = {
-                                val expectedOwner = currentUser?.uid
-                                coroutineScope.launch {
-                                    try {
-                                        val data = viewModel.exportBackupJson(expectedOwner)
-                                        if (com.example.data.backup.LocalBackupCodec.isEmpty(data)) {
-                                            infoDialogTitle = context.getString(R.string.settings_nothing_to_share)
-                                            infoDialogMessage = context.getString(R.string.settings_nothing_to_share_desc)
-                                            return@launch
-                                        }
-                                        val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US).format(Date())
-                                        val displayName = "LifeFresh_Backup_$timestamp.json"
-                                        val share = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            com.example.data.backup.SecureExportFiles.shareJson(context, data, displayName)
-                                        }
-                                        context.startActivity(Intent.createChooser(share, context.getString(R.string.settings_share_backup)))
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-                                        throw e
-                                    } catch (e: com.example.data.backup.BackupException) {
-                                        errorDialogMsg = context.getString(R.string.backup_share_error)
-                                        errorDialogGuidance = com.example.data.backup.backupErrorMessage(e.error, context)
-                                    } catch (_: Exception) {
-                                        errorDialogMsg = context.getString(R.string.backup_share_error)
-                                        errorDialogGuidance = context.getString(R.string.backup_share_failed)
+                                if (!localBackupBusy() && localImportPickerOwnerUid == null && localExportOwnerUid == null && localShareOwnerUid == null && localImportConfirmOwnerUid == null) {
+                                    val owner = currentBackupOwner()
+                                    if (owner == null) {
+                                        showLocalBackupError(R.string.backup_share_error, com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context))
+                                    } else {
+                                        localShareOwnerUid = owner
                                     }
                                 }
                             }
@@ -1976,7 +2025,8 @@ fun SettingsTab(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = stringResource(R.string.settings_updating_db),
+                        text = if (localExportProgressStatus != null || localShareProgressStatus != null || localImportProgressStatus != null)
+                            stringResource(R.string.backup_local_progress) else stringResource(R.string.settings_updating_db),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -2036,7 +2086,7 @@ fun SettingsTab(
     // 2. Premium Success Dialog
     if (successDialogMsg != null) {
         AlertDialog(
-            onDismissRequest = { successDialogMsg = null },
+            onDismissRequest = { successDialogMsg = null; successDialogDescription = null },
             shape = RoundedCornerShape(24.dp),
             icon = {
                 Box(
@@ -2070,7 +2120,7 @@ fun SettingsTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.settings_sync_success),
+                        text = successDialogDescription ?: stringResource(R.string.settings_sync_success),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -2094,7 +2144,7 @@ fun SettingsTab(
             },
             confirmButton = {
                 Button(
-                    onClick = { successDialogMsg = null },
+                    onClick = { successDialogMsg = null; successDialogDescription = null },
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LifeFreshGreen),
                     modifier = Modifier.fillMaxWidth().height(44.dp)
@@ -2108,7 +2158,7 @@ fun SettingsTab(
     // 3. Premium Error Dialog
     if (errorDialogMsg != null) {
         AlertDialog(
-            onDismissRequest = { errorDialogMsg = null },
+            onDismissRequest = { errorDialogMsg = null; errorDialogLocalBackup = false },
             shape = RoundedCornerShape(24.dp),
             icon = {
                 Box(
@@ -2147,25 +2197,27 @@ fun SettingsTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.05f)),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.15f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_retry_guidance),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(12.dp),
-                            textAlign = TextAlign.Center
-                        )
+                    if (!errorDialogLocalBackup) {
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.05f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.15f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_retry_guidance),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(12.dp),
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
                 Button(
-                    onClick = { errorDialogMsg = null },
+                    onClick = { errorDialogMsg = null; errorDialogLocalBackup = false },
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth().height(44.dp)
@@ -2421,7 +2473,7 @@ fun SettingsTab(
     // 6. Local Export Confirmation Dialog
     if (showLocalExportConfirm) {
         AlertDialog(
-            onDismissRequest = { showLocalExportConfirm = false },
+            onDismissRequest = { localExportOwnerUid = null },
             shape = RoundedCornerShape(28.dp),
             icon = {
                 Icon(
@@ -2451,44 +2503,65 @@ fun SettingsTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        showLocalExportConfirm = false
-                        val expectedOwner = currentUser?.uid
-                        coroutineScope.launch {
-                            localExportProgressStatus = context.getString(R.string.backup_progress_preparing)
-                            try {
-                                val data = viewModel.exportBackupJson(expectedOwner)
-                                if (com.example.data.backup.LocalBackupCodec.isEmpty(data)) {
-                                    localExportProgressStatus = null
-                                    infoDialogTitle = context.getString(R.string.settings_nothing_to_backup)
-                                    infoDialogMessage = context.getString(R.string.settings_nothing_to_backup_desc)
-                                    return@launch
+                        val expectedOwner = localExportOwnerUid
+                        localExportOwnerUid = null
+                        if (!localBackupBusy() && localImportPickerOwnerUid == null) {
+                            if (expectedOwner.isNullOrBlank() || currentBackupOwner() != expectedOwner) {
+                                showLocalBackupError(R.string.backup_export_error, com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context))
+                            } else {
+                                localExportProgressStatus = context.getString(R.string.backup_progress_preparing)
+                                coroutineScope.launch {
+                                    var savedUri: Uri? = null
+                                    var completed = false
+                                    try {
+                                        requireBackupOwner(expectedOwner)
+                                        val data = viewModel.exportBackupJson(expectedOwner)
+                                        requireBackupOwner(expectedOwner)
+                                        val empty = withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.data.backup.LocalBackupCodec.isEmpty(data) }
+                                        requireBackupOwner(expectedOwner)
+                                        if (empty) {
+                                            infoDialogTitle = context.getString(R.string.settings_nothing_to_backup)
+                                            infoDialogMessage = context.getString(R.string.settings_nothing_to_backup_desc)
+                                            return@launch
+                                        }
+                                        val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US).format(Date())
+                                        val displayName = "LifeFresh_Backup_$timestamp.json"
+                                        localExportProgressStatus = context.getString(R.string.backup_progress_saving)
+                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            requireBackupOwner(expectedOwner)
+                                            val ioContext = kotlinx.coroutines.currentCoroutineContext()
+                                            savedUri = saveBackupToDownloads(context, data, displayName) {
+                                                ioContext.ensureActive()
+                                                requireBackupOwner(expectedOwner)
+                                            }
+                                        }
+                                        requireBackupOwner(expectedOwner)
+                                        localExportProgressStatus = context.getString(R.string.backup_progress_finalizing)
+                                        val uri = savedUri
+                                        if (uri != null) {
+                                            val location = com.example.data.backup.SecureExportFiles.displayLocation(context, uri)
+                                            val detail = context.getString(R.string.backup_export_saved, location, displayName, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
+                                            requireBackupOwner(expectedOwner)
+                                            showLocalBackupSuccess(R.string.backup_export_success, detail)
+                                            completed = true
+                                        } else {
+                                            showLocalBackupError(R.string.backup_export_failed, context.getString(R.string.backup_export_storage))
+                                        }
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: com.example.data.backup.BackupException) {
+                                        showLocalBackupError(R.string.backup_export_error, com.example.data.backup.backupErrorMessage(e.error, context))
+                                    } catch (_: Exception) {
+                                        showLocalBackupError(R.string.backup_export_error, context.getString(R.string.backup_export_storage))
+                                    } finally {
+                                        if (!completed) savedUri?.let { uri ->
+                                            withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                                                runCatching { context.contentResolver.delete(uri, null, null) }
+                                            }
+                                        }
+                                        localExportProgressStatus = null
+                                    }
                                 }
-                                val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US).format(Date())
-                                val displayName = "LifeFresh_Backup_$timestamp.json"
-                                localExportProgressStatus = context.getString(R.string.backup_progress_saving)
-                                val savedUri = withContext(kotlinx.coroutines.Dispatchers.IO) { saveBackupToDownloads(context, data, displayName) }
-                                localExportProgressStatus = context.getString(R.string.backup_progress_finalizing)
-                                localExportProgressStatus = null
-                                if (savedUri != null) {
-                                    successDialogMsg = context.getString(R.string.backup_export_success)
-                                    val location = com.example.data.backup.SecureExportFiles.displayLocation(context, savedUri)
-                                    successDialogTimestamp = context.getString(R.string.backup_export_saved, location, displayName, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
-                                } else {
-                                    errorDialogMsg = context.getString(R.string.backup_export_failed)
-                                    errorDialogGuidance = context.getString(R.string.backup_export_storage)
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: com.example.data.backup.BackupException) {
-                                localExportProgressStatus = null
-                                errorDialogMsg = context.getString(R.string.backup_export_error)
-                                errorDialogGuidance = com.example.data.backup.backupErrorMessage(e.error, context)
-                            } catch (_: Exception) {
-                                localExportProgressStatus = null
-                                errorDialogMsg = context.getString(R.string.backup_export_error)
-                                errorDialogGuidance = context.getString(R.string.backup_export_storage)
-                            } finally {
-                                localExportProgressStatus = null
                             }
                         }
                     },
@@ -2501,7 +2574,7 @@ fun SettingsTab(
             },
             dismissButton = {
                 OutlinedButton(
-                    onClick = { showLocalExportConfirm = false },
+                    onClick = { localExportOwnerUid = null },
                     shape = RoundedCornerShape(24.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
@@ -2513,10 +2586,99 @@ fun SettingsTab(
         )
     }
 
+    if (showLocalShareConfirm) {
+        AlertDialog(
+            onDismissRequest = { localShareOwnerUid = null },
+            shape = RoundedCornerShape(28.dp),
+            icon = {
+                Icon(Icons.Default.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+            },
+            title = {
+                Text(stringResource(R.string.settings_confirm_share), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+            },
+            text = {
+                Text(stringResource(R.string.settings_confirm_share_msg), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val expectedOwner = localShareOwnerUid
+                        localShareOwnerUid = null
+                        if (!localBackupBusy() && localImportPickerOwnerUid == null) {
+                            if (expectedOwner.isNullOrBlank() || currentBackupOwner() != expectedOwner) {
+                                showLocalBackupError(R.string.backup_share_error, com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context))
+                            } else {
+                                localShareProgressStatus = context.getString(R.string.backup_progress_preparing)
+                                coroutineScope.launch {
+                                    var prepared: com.example.data.backup.SecureExportFiles.PreparedShare? = null
+                                    var shareLaunched = false
+                                    try {
+                                        requireBackupOwner(expectedOwner)
+                                        val data = viewModel.exportBackupJson(expectedOwner)
+                                        requireBackupOwner(expectedOwner)
+                                        val empty = withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.data.backup.LocalBackupCodec.isEmpty(data) }
+                                        requireBackupOwner(expectedOwner)
+                                        if (empty) {
+                                            infoDialogTitle = context.getString(R.string.settings_nothing_to_share)
+                                            infoDialogMessage = context.getString(R.string.settings_nothing_to_share_desc)
+                                            return@launch
+                                        }
+                                        val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US).format(Date())
+                                        val displayName = "LifeFresh_Backup_$timestamp.json"
+                                        localShareProgressStatus = context.getString(R.string.backup_progress_sharing)
+                                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            requireBackupOwner(expectedOwner)
+                                            val ioContext = kotlinx.coroutines.currentCoroutineContext()
+                                            prepared = com.example.data.backup.SecureExportFiles.prepareJsonShare(context, data, displayName) {
+                                                ioContext.ensureActive()
+                                                requireBackupOwner(expectedOwner)
+                                            }
+                                        }
+                                        requireBackupOwner(expectedOwner)
+                                        val share = checkNotNull(prepared) { "Share preparation did not return a file" }
+                                        context.startActivity(Intent.createChooser(share.intent, context.getString(R.string.settings_share_backup)))
+                                        shareLaunched = true
+                                        // The recipient may read asynchronously. Only failed/cancelled preparation
+                                        // is deleted here; successful shares age out on later backup-screen visits.
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: com.example.data.backup.BackupException) {
+                                        showLocalBackupError(R.string.backup_share_error, com.example.data.backup.backupErrorMessage(e.error, context))
+                                    } catch (_: Exception) {
+                                        showLocalBackupError(R.string.backup_share_error,
+                                            context.getString(if (prepared != null) R.string.backup_share_launch_failed else R.string.backup_share_failed))
+                                    } finally {
+                                        if (!shareLaunched) prepared?.let { share ->
+                                            withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                                                runCatching { com.example.data.backup.SecureExportFiles.deleteShare(context, share.file) }
+                                            }
+                                        }
+                                        localShareProgressStatus = null
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LifeFreshGreen),
+                    modifier = Modifier.height(44.dp)
+                ) { Text(stringResource(R.string.settings_share_backup), fontWeight = FontWeight.Bold, color = Color.White) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { localShareOwnerUid = null }, shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.height(44.dp)) {
+                    Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Medium)
+                }
+            }
+        )
+    }
+
     // 7. Local Import Confirmation Dialog
     if (showLocalImportConfirm) {
         AlertDialog(
-            onDismissRequest = { showLocalImportConfirm = false },
+            onDismissRequest = { localImportConfirmOwnerUid = null },
             shape = RoundedCornerShape(28.dp),
             icon = {
                 Icon(
@@ -2546,12 +2708,21 @@ fun SettingsTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        showLocalImportConfirm = false
-                        localImportOwnerUid = currentUser?.uid
-                        if (localImportOwnerUid.isNullOrBlank()) {
-                            errorDialogMsg = context.getString(R.string.backup_import_error)
-                            errorDialogGuidance = com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context)
-                        } else backupFilePickerLauncher.launch("application/json")
+                        val expectedOwner = localImportConfirmOwnerUid
+                        localImportConfirmOwnerUid = null
+                        if (!localBackupBusy() && localImportPickerOwnerUid == null) {
+                            if (expectedOwner.isNullOrBlank() || currentBackupOwner() != expectedOwner) {
+                                showLocalBackupError(R.string.backup_import_error, com.example.data.backup.backupErrorMessage(com.example.data.backup.BackupError.ACCOUNT_CHANGED, context))
+                            } else {
+                                localImportPickerOwnerUid = expectedOwner
+                                try {
+                                    backupFilePickerLauncher.launch("application/json")
+                                } catch (_: Exception) {
+                                    localImportPickerOwnerUid = null
+                                    showLocalBackupError(R.string.backup_import_error, context.getString(R.string.backup_picker_failed))
+                                }
+                            }
+                        }
                     },
                     shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LifeFreshGreen),
@@ -2562,7 +2733,7 @@ fun SettingsTab(
             },
             dismissButton = {
                 OutlinedButton(
-                    onClick = { showLocalImportConfirm = false },
+                    onClick = { localImportConfirmOwnerUid = null },
                     shape = RoundedCornerShape(24.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),

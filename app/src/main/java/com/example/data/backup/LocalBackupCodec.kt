@@ -23,6 +23,7 @@ object LocalBackupCodec {
     const val MAX_RECORDS = 10_000
     const val MAX_CALL_LOGS_PER_LEAD = 1_000
     const val MAX_TOTAL_CALL_LOGS = 100_000
+    private const val MAX_JSON_DEPTH = 64
     private val idPattern = Regex("[A-Za-z0-9._:-]{1,128}")
     private val datePattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
     private val timePattern = Regex("[0-9]{2}:[0-9]{2}")
@@ -35,6 +36,7 @@ object LocalBackupCodec {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return true
         return try {
+            validateNesting(trimmed)
             when (trimmed.first()) {
                 '[' -> JSONArray(trimmed).length() == 0
                 '{' -> JSONObject(trimmed).optJSONArray("leads")?.length() == 0
@@ -43,27 +45,45 @@ object LocalBackupCodec {
         } catch (_: Exception) { false }
     }
 
-    fun readBounded(stream: InputStream): String {
+    fun readBounded(stream: InputStream, ensureActive: () -> Unit = {}): String {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var size = 0
         while (true) {
+            ensureActive()
             val read = stream.read(buffer)
             if (read <= 0) break
             size += read
             if (size > MAX_BYTES) throw BackupException(BackupError.TOO_LARGE)
             output.write(buffer, 0, read)
         }
+        ensureActive()
         val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
         return try { decoder.decode(ByteBuffer.wrap(output.toByteArray())).toString() } catch (_: Exception) {
             throw BackupException(BackupError.INVALID_JSON)
         }
     }
 
-    fun encode(leads: List<LeadEntity>, logs: List<CallLogEntity>): String {
-        val grouped = logs.groupBy { it.leadId }
-        val array = JSONArray()
+    fun encode(leads: List<LeadEntity>, logs: List<CallLogEntity>, ensureActive: () -> Unit = {}): String {
+        if (leads.size > MAX_RECORDS) throw BackupException(BackupError.TOO_MANY_RECORDS)
+        val grouped = logs.groupBy { it.ownerUid to it.leadId }
+        val ids = mutableSetOf<Pair<String, String>>()
+        var totalLogs = 0
         for (lead in leads) {
+            ensureActive()
+            val key = lead.ownerUid to lead.id
+            if (lead.id.isBlank() || !ids.add(key)) throw BackupException(BackupError.EXPORT_INVALID)
+            val count = grouped[key]?.size ?: 0
+            if (count > MAX_CALL_LOGS_PER_LEAD) throw BackupException(BackupError.TOO_MANY_RECORDS)
+            totalLogs += count
+            if (totalLogs > MAX_TOTAL_CALL_LOGS) throw BackupException(BackupError.TOO_MANY_RECORDS)
+        }
+        val array = JSONArray()
+        var compactBytes = 0L
+        for (lead in leads) {
+            ensureActive()
+            val leadLogs = grouped[lead.ownerUid to lead.id].orEmpty()
+            if (leadLogs.any { it.id.isBlank() }) throw BackupException(BackupError.EXPORT_INVALID)
             val obj = JSONObject().apply {
                 put("id", lead.id); put("name", lead.name); put("mobile", lead.mobile)
                 put("diseases", diseases(lead.diseases)); put("otherDisease", lead.otherDisease)
@@ -73,26 +93,41 @@ object LocalBackupCodec {
                 put("notes", lead.notes); put("archived", lead.archived); put("lastCall", lead.lastCall ?: JSONObject.NULL)
                 put("timestamp", lead.timestamp); put("notesUpdatedAt", lead.notesUpdatedAt); put("reminderUpdatedAt", lead.reminderUpdatedAt)
                 put("isDraft", lead.isDraft)
-                val leadLogs = grouped[lead.id].orEmpty().filter { it.ownerUid == lead.ownerUid }
                 if (leadLogs.isNotEmpty()) put("callLogs", JSONArray().apply {
                     leadLogs.forEach { log -> put(JSONObject().apply {
                         put("id", log.id); put("callTime", log.callTime); put("outcome", log.outcome); put("note", log.note)
                     }) }
                 })
             }
+            // Never publish a backup that this app would discard on import. The same parser
+            // also protects field limits for records that predate the current validation.
+            try { parseRecord(obj, lead.ownerUid, lead.timestamp) } catch (e: BackupException) {
+                if (e.error == BackupError.TOO_MANY_RECORDS) throw e
+                throw BackupException(BackupError.EXPORT_INVALID)
+            } catch (_: Exception) { throw BackupException(BackupError.EXPORT_INVALID) }
+            // Compact size is a lower bound: stop early for very large accumulated data;
+            // the exact pretty-printed UTF-8 size is checked below before returning.
+            compactBytes += obj.toString().toByteArray(Charsets.UTF_8).size.toLong() + 1L
+            if (compactBytes > MAX_BYTES) throw BackupException(BackupError.TOO_LARGE)
             array.put(obj)
         }
-        return JSONObject().apply { put("format", FORMAT); put("version", VERSION); put("leads", array) }.toString(2)
+        ensureActive()
+        val text = JSONObject().apply { put("format", FORMAT); put("version", VERSION); put("leads", array) }.toString(2)
+        ensureActive()
+        if (text.length > MAX_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) throw BackupException(BackupError.TOO_LARGE)
+        return text
     }
 
-    fun parse(text: String, ownerUid: String, now: Long = System.currentTimeMillis()): Parsed {
-        if (text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) throw BackupException(BackupError.TOO_LARGE)
-        if (text.isBlank()) throw BackupException(BackupError.EMPTY)
+    fun parse(text: String, ownerUid: String, now: Long = System.currentTimeMillis(), ensureActive: () -> Unit = {}): Parsed {
+        ensureActive()
         if (ownerUid.isBlank()) throw BackupException(BackupError.ACCOUNT_CHANGED)
+        if (text.length > MAX_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) throw BackupException(BackupError.TOO_LARGE)
+        if (text.isBlank()) throw BackupException(BackupError.EMPTY)
         val trimmed = text.trim()
         val version: Int
         val array: JSONArray
         try {
+            validateNesting(trimmed)
             when (trimmed.first()) {
                 '[' -> { version = 1; array = JSONArray(trimmed) }
                 '{' -> {
@@ -116,12 +151,15 @@ object LocalBackupCodec {
         var invalid = 0
         var callLogs = 0
         for (i in 0 until array.length()) {
+            ensureActive()
             val obj = array.optJSONObject(i)
             if (obj == null) { invalid++; continue }
+            val rawLogs = obj.optJSONArray("callLogs")?.length() ?: 0
+            if (rawLogs > MAX_CALL_LOGS_PER_LEAD) throw BackupException(BackupError.TOO_MANY_RECORDS)
+            callLogs += rawLogs
+            if (callLogs > MAX_TOTAL_CALL_LOGS) throw BackupException(BackupError.TOO_MANY_RECORDS)
             try {
                 val record = parseRecord(obj, ownerUid, now)
-                callLogs += record.logs.size
-                if (callLogs > MAX_TOTAL_CALL_LOGS) throw BackupException(BackupError.TOO_MANY_RECORDS)
                 records.add(record)
             } catch (e: BackupException) { if (e.error == BackupError.TOO_MANY_RECORDS) throw e; invalid++ } catch (_: Exception) { invalid++ }
         }
@@ -270,10 +308,28 @@ object LocalBackupCodec {
         return offset.length == 4 && offset.substring(0, 2).toInt() in 0..18 && offset.substring(2, 4).toInt() in 0..59 && (offset.substring(0, 2).toInt() != 18 || offset.substring(2, 4).toInt() == 0)
     }
 
+    private fun validateNesting(text: String) {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (char in text) {
+            if (inString) {
+                if (escaped) escaped = false
+                else if (char == '\\') escaped = true
+                else if (char == '"') inString = false
+            } else when (char) {
+                '"' -> inString = true
+                '[', '{' -> if (++depth > MAX_JSON_DEPTH) throw BackupException(BackupError.INVALID_JSON)
+                ']', '}' -> if (--depth < 0) throw BackupException(BackupError.INVALID_JSON)
+            }
+        }
+        if (depth != 0 || inString) throw BackupException(BackupError.INVALID_JSON)
+    }
+
     private fun invalid(): Nothing = throw BackupException(BackupError.INVALID_RECORD)
 }
 
-enum class BackupError { INVALID_JSON, UNSUPPORTED_VERSION, TOO_LARGE, TOO_MANY_RECORDS, EMPTY, INVALID_RECORD, ACCOUNT_CHANGED, DATABASE, CANCELLED }
+enum class BackupError { INVALID_JSON, UNSUPPORTED_VERSION, TOO_LARGE, TOO_MANY_RECORDS, EMPTY, INVALID_RECORD, EXPORT_INVALID, ACCOUNT_CHANGED, DATABASE, CANCELLED }
 
 class BackupException(val error: BackupError) : Exception(error.name)
 
@@ -285,6 +341,7 @@ fun backupErrorMessage(error: BackupError?, context: android.content.Context? = 
         BackupError.TOO_MANY_RECORDS -> com.example.R.string.backup_error_records
         BackupError.EMPTY -> com.example.R.string.backup_error_empty
         BackupError.INVALID_RECORD -> com.example.R.string.backup_error_invalid
+        BackupError.EXPORT_INVALID -> com.example.R.string.backup_error_export_invalid
         BackupError.ACCOUNT_CHANGED -> com.example.R.string.backup_error_account
         BackupError.DATABASE -> com.example.R.string.backup_error_database
         BackupError.CANCELLED -> com.example.R.string.backup_error_cancelled
@@ -293,11 +350,12 @@ fun backupErrorMessage(error: BackupError?, context: android.content.Context? = 
     return if (context != null) context.getString(resource) else when (error) {
         BackupError.INVALID_JSON -> "This is not a valid LifeFresh backup. Choose a valid JSON backup file."
         BackupError.UNSUPPORTED_VERSION -> "This backup version is not supported by this app. Use a compatible backup or update the app."
-        BackupError.TOO_LARGE -> "The backup is too large (maximum 10 MB). Choose a smaller file."
-        BackupError.TOO_MANY_RECORDS -> "The backup contains too many records. Choose a smaller file."
+        BackupError.TOO_LARGE -> "The backup exceeds 10 MB. Choose a smaller file or reduce the data to export."
+        BackupError.TOO_MANY_RECORDS -> "The backup exceeds the record limit (10,000 leads; 1,000 call logs per lead; 100,000 total). Choose a smaller file or reduce the data to export."
         BackupError.EMPTY -> "The backup contains no records."
         BackupError.INVALID_RECORD -> "No valid records were found. Check the backup contents and try again."
-        BackupError.ACCOUNT_CHANGED -> "The active account changed or is unavailable. Sign in to the intended account and try again."
+        BackupError.EXPORT_INVALID -> "Some local records cannot be exported in a compatible backup. Check their fields and try again."
+        BackupError.ACCOUNT_CHANGED -> "The active account or workspace changed or is unavailable. Return to the intended account and try again."
         BackupError.DATABASE -> "The backup could not be saved. No partial import was committed; try again."
         BackupError.CANCELLED -> "The backup operation was cancelled. No success was reported."
         null -> "The backup operation could not be completed. Please try again."

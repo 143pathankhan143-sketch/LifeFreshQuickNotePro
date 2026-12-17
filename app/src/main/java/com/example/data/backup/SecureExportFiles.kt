@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -25,6 +26,8 @@ object SecureExportFiles {
     private const val DOWNLOAD_DIR = "downloads"
     private const val TEMP_MAX_AGE = 24L * 60L * 60L * 1000L
     private val namePattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
+
+    data class PreparedShare(val file: File, val intent: Intent)
 
     fun safeName(name: String): String {
         require(namePattern.matches(name) && !name.contains("..")) { "Invalid export file name" }
@@ -51,7 +54,11 @@ object SecureExportFiles {
         return File.createTempFile("LifeFresh_", ".$extension", dir)
     }
 
-    fun shareJson(context: Context, text: String, displayName: String): Intent {
+    fun shareJson(context: Context, text: String, displayName: String): Intent =
+        prepareJsonShare(context, text, displayName).intent
+
+    /** Keep the file only after the chooser is actually launched; callers own failure cleanup. */
+    fun prepareJsonShare(context: Context, text: String, displayName: String, ensureActive: () -> Unit = {}): PreparedShare {
         require(text.isNotBlank()) { "Cannot share an empty backup" }
         val name = safeName(displayName)
         require(mimeType(name) == "application/json") { "Expected a JSON export" }
@@ -60,14 +67,28 @@ object SecureExportFiles {
         return try {
             val output = File.createTempFile("backup_", ".tmp", file.parentFile)
             temp = output
-            FileOutputStream(output).use { it.write(text.toByteArray(Charsets.UTF_8)); it.fd.sync() }
+            FileOutputStream(output).use { writeJson(it, text, ensureActive); it.fd.sync() }
+            ensureActive()
             if (!output.renameTo(file)) throw IOException("Cannot publish shared backup")
-            shareFile(context, file)
+            PreparedShare(file, shareFile(context, file))
         } catch (e: Exception) {
             file.delete(); throw e
         } finally {
             temp?.delete()
         }
+    }
+
+    internal fun writeJson(output: OutputStream, text: String, ensureActive: () -> Unit = {}) {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        var offset = 0
+        while (offset < bytes.size) {
+            ensureActive()
+            val count = minOf(8192, bytes.size - offset)
+            output.write(bytes, offset, count)
+            offset += count
+        }
+        ensureActive()
+        output.flush()
     }
 
     fun shareFile(context: Context, file: File): Intent {
@@ -113,6 +134,8 @@ object SecureExportFiles {
             }
             if (!tempFile.renameTo(targetFile)) throw IOException("Cannot publish private download")
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", targetFile)
+        } catch (e: CancellationException) {
+            temp?.delete(); target?.delete(); throw e
         } catch (_: Exception) {
             temp?.delete(); target?.delete(); null
         }
@@ -144,6 +167,8 @@ object SecureExportFiles {
             if (!publish(inserted, finished)) throw IOException("Cannot publish download")
             published = true
             return inserted
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return null
         } finally {
@@ -172,6 +197,11 @@ object SecureExportFiles {
         if (extension != "json" && extension != "pdf") return
         val root = shareDirectory(context, extension).canonicalPath + File.separator
         if (file.isFile && file.canonicalPath.startsWith(root)) file.delete()
+    }
+
+    fun cleanupOldJsonShares(context: Context) {
+        val dir = shareDirectory(context, "json")
+        if (dir.isDirectory) cleanupOldShares(dir, System.currentTimeMillis())
     }
 
     private fun shareDirectory(context: Context, extension: String): File = File(context.cacheDir, if (extension == "pdf") REPORT_DIR else BACKUP_DIR)

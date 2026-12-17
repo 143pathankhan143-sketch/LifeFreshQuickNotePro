@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,6 +100,46 @@ class SecureExportFilesTest {
         assertEquals("reports", pdf.parentFile?.name)
         assertTrue(jsonA.exists() && jsonB.exists() && pdf.exists())
         jsonA.delete(); jsonB.delete(); pdf.delete()
+    }
+
+    @Test fun preparedShareExposesTheFileForCallerCleanup() {
+        val prepared = SecureExportFiles.prepareJsonShare(context, "{}", "LifeFresh_Prepared.json")
+        assertTrue(prepared.file.isFile)
+        assertEquals(Intent.ACTION_SEND, prepared.intent.action)
+        SecureExportFiles.deleteShare(context, prepared.file)
+        assertFalse(prepared.file.exists())
+    }
+
+    @Test fun cancellationDuringSharePreparationCleansTargetAndTempFiles() {
+        val dir = File(context.cacheDir, "backups")
+        val before = dir.listFiles()?.map { it.name }.orEmpty().toSet()
+        try {
+            SecureExportFiles.prepareJsonShare(context, "{}", "LifeFresh_Cancelled.json") { throw CancellationException("synthetic") }
+            fail("expected cancellation")
+        } catch (_: CancellationException) { }
+        assertFalse(File(dir, "LifeFresh_Cancelled.json").exists())
+        assertEquals(before, dir.listFiles()?.map { it.name }.orEmpty().toSet())
+    }
+
+    @Test fun cancellationDuringDownloadCleansInsertedRowAndPropagates() {
+        var deleted = false
+        try {
+            SecureExportFiles.publishToMediaStore("cancel.json", "application/json", { uri }, { ByteArrayOutputStream() }, { _, _ -> true }, { deleted = true }) {
+                throw CancellationException("synthetic")
+            }
+            fail("expected cancellation")
+        } catch (_: CancellationException) { }
+        assertTrue(deleted)
+    }
+
+    @Test fun oldJsonSharesAreCleanedWithoutDeletingRecentFiles() {
+        val old = SecureExportFiles.newShareFile(context, "json", "LifeFresh_Old.json")
+        val recent = SecureExportFiles.newShareFile(context, "json", "LifeFresh_Recent.json")
+        assertTrue(old.setLastModified(System.currentTimeMillis() - 25L * 60L * 60L * 1000L))
+        SecureExportFiles.cleanupOldJsonShares(context)
+        assertFalse(old.exists())
+        assertTrue(recent.exists())
+        recent.delete()
     }
 
     @Test fun pre29DownloadIsPrivateAndFailedWriteLeavesNoPartialFile() {

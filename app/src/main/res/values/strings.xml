@@ -425,7 +425,7 @@
     <string name="settings_confirm_backup_msg">Sync non-draft CRM records for this account to cloud. Existing cloud records may be updated according to sync rules; this is not a full database replacement. Local drafts are never uploaded.</string>
     <string name="settings_confirm_backup_btn">Confirm Backup</string>
     <string name="settings_confirm_import">Confirm Local Import</string>
-    <string name="settings_confirm_import_msg">Importing merges client information from the chosen JSON backup. Duplicate records are skipped without overwriting; matching call history may be merged.</string>
+    <string name="settings_confirm_import_msg">Importing merges client information from the chosen JSON backup. Duplicate records are skipped without overwriting; matching call history may be merged. Known deleted IDs are skipped as conflicts.</string>
     <string name="settings_browse_backup">Browse Backup</string>
     <string name="settings_delete_cloud_title">Delete Cloud Backup?</string>
     <string name="settings_delete_cloud_msg">Cloud CRM backup records for this account will be deleted. Legacy cloud drafts are preserved for owner review. Local device records are not deleted; later sync may upload them again.</string>
@@ -438,6 +438,8 @@
     <string name="settings_confirm_export">Confirm Local Export</string>
     <string name="settings_confirm_export_msg">Generate a JSON backup of your CRM data. The file is saved to Downloads, or app-private Downloads on older Android versions. It contains sensitive data; store or share it carefully.</string>
     <string name="settings_confirm_export_btn">Confirm Export</string>
+    <string name="settings_confirm_share">Confirm Backup Sharing</string>
+    <string name="settings_confirm_share_msg">This JSON backup contains sensitive CRM data, including local drafts and call history. It will be shared with the app you choose; only share with people or apps you trust.</string>
     <string name="settings_delete_local_title">Delete Local Data?</string>
     <string name="settings_delete_local_msg">This is permanent. It deletes CRM records, call history, reminders and AI chats for the active workspace only. Other accounts and custom settings are not deleted. Export important data first.</string>
     <string name="settings_export_json">Export JSON Backup</string>
@@ -994,16 +996,19 @@
     <string name="settings_legacy_claim_failed">Older local records could not be moved. No partial claim was committed; try again.</string>
     <string name="backup_error_json">This is not a valid LifeFresh backup. Choose a valid JSON backup file.</string>
     <string name="backup_error_version">This backup version is not supported by this app. Use a compatible backup or update the app.</string>
-    <string name="backup_error_size">The backup is too large (maximum 10 MB). Choose a smaller file.</string>
-    <string name="backup_error_records">The backup contains too many records. Choose a smaller file.</string>
+    <string name="backup_error_size">The backup exceeds 10 MB. Choose a smaller file or reduce the data to export.</string>
+    <string name="backup_error_records">The backup exceeds the record limit (10,000 leads; 1,000 call logs per lead; 100,000 total). Choose a smaller file or reduce the data to export.</string>
     <string name="backup_error_empty">The backup contains no records.</string>
     <string name="backup_error_invalid">No valid records were found. Check the backup contents and try again.</string>
-    <string name="backup_error_account">The active account changed or is unavailable. Sign in to the intended account and try again.</string>
+    <string name="backup_error_export_invalid">Some local records cannot be exported in a compatible backup. Check their fields and try again.</string>
+    <string name="backup_error_account">The active account or workspace changed or is unavailable. Return to the intended account and try again.</string>
     <string name="backup_error_database">The backup could not be saved. No partial import was committed; try again.</string>
     <string name="backup_error_cancelled">The backup operation was cancelled. No success was reported.</string>
     <string name="backup_error_unknown">The backup operation could not be completed. Please try again.</string>
+    <string name="backup_operation_busy">Another backup operation is already running. Please wait and try again.</string>
     <string name="backup_import_summary">Added: %1$d records
-Skipped (duplicates): %2$d
+Skipped (duplicates/conflicts): %7$d
+Duplicates: %2$d
 Conflicts: %3$d
 Invalid: %4$d
 Failed: %5$d
@@ -1011,11 +1016,15 @@ Call history added: %6$d</string>
     <string name="backup_import_time">%1$s\nTime: %2$s</string>
     <string name="backup_import_failed">Local Import Failed</string>
     <string name="backup_import_warning">Local Backup Restored with Warnings</string>
+    <string name="backup_import_account_changed_after_commit">The account changed after import committed. Data already added remains with the original account; no further changes were made.</string>
     <string name="backup_import_success">Local Backup Restored</string>
+    <string name="backup_local_success">The local backup operation completed on this device. Review the details below.</string>
     <string name="backup_import_error">Import Error</string>
     <string name="backup_read_failed">Failed to read the selected backup. Check file access and try again.</string>
+    <string name="backup_picker_failed">Could not open the file picker. Please try again.</string>
     <string name="backup_share_error">Share Error</string>
     <string name="backup_share_failed">Could not prepare this backup for sharing. Please try again.</string>
+    <string name="backup_share_launch_failed">Could not open the share chooser. No backup was shared; please try again.</string>
     <string name="backup_export_success">Database Backup Exported</string>
     <string name="backup_export_saved">Saved to %1$s: %2$s\nTimestamp: %3$s</string>
     <string name="backup_export_failed">Export Failed</string>
@@ -1027,8 +1036,10 @@ Call history added: %6$d</string>
     <string name="backup_location_downloads">Downloads</string>
     <string name="backup_location_private">App Downloads (private)</string>
     <string name="backup_progress_preparing">Preparing backup…</string>
+    <string name="backup_local_progress">Processing a local backup. Please keep the app open until it finishes.</string>
     <string name="backup_progress_restoring">Restoring records…</string>
     <string name="backup_progress_saving">Saving backup…</string>
+    <string name="backup_progress_sharing">Preparing backup to share…</string>
     <string name="backup_progress_finalizing">Finalizing backup…</string>
     <string name="settings_local_pending">Local data cannot be cleared while cloud changes are pending. Sync or resolve them first.</string>
     <string name="settings_local_reset_failed">Local cleanup failed. No success was reported; please retry.</string>

@@ -6,10 +6,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.database.AppDatabase
 import com.example.data.database.CallLogEntity
 import com.example.data.database.LeadEntity
+import com.example.data.database.LeadSyncMetadataEntity
 import com.example.data.repository.LeadRepository
 import com.example.sync.LeadSyncMutationCoordinator
 import com.example.sync.SyncPreferences
 import com.example.sync.SyncUser
+import com.example.sync.local.SyncOutboxEntity
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -84,6 +86,25 @@ class LocalBackupServiceTest {
         assertTrue(db.syncDao.getMutationsByState(active, "PENDING").isEmpty())
     }
 
+    @Test fun blankOwnerAndEmptyInputAreRejectedWithoutWrites() = runBlocking {
+        val encoded = LocalBackupCodec.encode(listOf(lead("id", active)), emptyList())
+        assertEquals(BackupError.ACCOUNT_CHANGED, service.import("", encoded).error)
+        try { service.export(""); fail("expected blank owner") } catch (e: BackupException) { assertEquals(BackupError.ACCOUNT_CHANGED, e.error) }
+        assertEquals(BackupError.EMPTY, service.import(active, "[]").error)
+        assertTrue(db.leadDao.getAllLeadsList(active).isEmpty())
+    }
+
+    @Test fun ownerChangeAfterCommitReportsAccountChangeWithoutClaimingRollback() = runBlocking {
+        val encoded = LocalBackupCodec.encode(listOf(lead("id", active)), emptyList())
+        var checks = 0
+        val changing = LocalBackupService(db, repository, { if (++checks == 4) "other-owner" else active })
+        val result = changing.import(active, encoded)
+        assertEquals(BackupError.ACCOUNT_CHANGED, result.error)
+        assertEquals(1, result.imported)
+        assertEquals(0, result.failed)
+        assertNotNull(db.leadDao.getLeadById("id", active))
+    }
+
     @Test fun databaseFailureRollsBackLeadLogsAndOutbox() = runBlocking {
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_import BEFORE INSERT ON call_logs WHEN NEW.note = 'fail' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
         val lead = lead("id", active)
@@ -143,6 +164,73 @@ class LocalBackupServiceTest {
         assertEquals(listOf("a-log"), parsed.records.single().logs.map { it.id })
         active = "empty-owner"
         assertEquals("[]", service.export(active))
+    }
+
+    @Test fun importDoesNotReviveKnownDeletedIdsOrAttachTheirHistory() = runBlocking {
+        repository.insertLead(lead("deleted", active))
+        repository.deleteLeadById("deleted", active)
+        val log = CallLogEntity(active, "history", "deleted", "2026-12-16T08:00:00Z", "answered", "Synthetic")
+        val result = service.import(active, LocalBackupCodec.encode(listOf(lead("deleted", active)), listOf(log)))
+        assertTrue(result.success)
+        assertEquals(0, result.imported)
+        assertEquals(1, result.conflicts)
+        assertEquals(0, result.importedCallLogs)
+        assertNull(db.leadDao.getLeadById("deleted", active))
+        assertTrue(db.leadSyncMetadataDao.getByLeadId("deleted", active)!!.deleted)
+        assertTrue(db.callLogDao.getAllForOwnerUnordered(active).isEmpty())
+        val operations = db.syncDao.getMutationsByState(active, "PENDING").map { it.operation }
+        assertEquals(1, operations.count { it == "DELETE" })
+        assertEquals(1, operations.count { it == "UPSERT" })
+    }
+
+    @Test fun pendingDeleteWithoutMetadataBlocksImportButForeignTombstoneDoesNot() = runBlocking {
+        db.syncDao.insertMutation(SyncOutboxEntity("pending", active, "LEAD", "pending-id", "DELETE", 1L, "synthetic", createdAtUtc = 1L, updatedAtUtc = 1L))
+        db.leadSyncMetadataDao.insertOrUpdate(LeadSyncMetadataEntity(ownerUid = "other-owner", leadId = "foreign-id", localUpdatedAt = 1L, deleted = true))
+        val pending = lead("pending-id", active)
+        val foreign = lead("foreign-id", active).copy(mobile = "8888888888")
+        val result = service.import(active, LocalBackupCodec.encode(listOf(pending, foreign), emptyList()))
+        assertTrue(result.success)
+        assertEquals(1, result.imported)
+        assertEquals(1, result.conflicts)
+        assertNull(db.leadDao.getLeadById("pending-id", active))
+        assertNotNull(db.leadDao.getLeadById("foreign-id", active))
+    }
+
+    @Test fun sameIdDraftIsNotPromotedByNormalImport() = runBlocking {
+        db.leadDao.insertLead(lead("same", active, true))
+        val result = service.import(active, LocalBackupCodec.encode(listOf(lead("same", active)), emptyList()))
+        assertTrue(result.success)
+        assertEquals(0, result.imported)
+        assertEquals(1, result.duplicates)
+        assertTrue(db.leadDao.getLeadById("same", active)!!.isDraft)
+        assertTrue(db.syncDao.getMutationsByState(active, "PENDING").isEmpty())
+    }
+
+    @Test fun untrustedOwnerAndSyncFieldsAreIgnoredOnImport() = runBlocking {
+        val item = record("id", "9876543210").apply {
+            put("ownerUid", "foreign-owner"); put("syncState", "SYNCED"); put("authToken", "synthetic")
+        }
+        val result = service.import(active, JSONArray().put(item).toString())
+        assertTrue(result.success)
+        assertEquals(active, db.leadDao.getLeadById("id", active)?.ownerUid)
+        assertNull(db.leadDao.getLeadById("id", "foreign-owner"))
+    }
+
+    @Test fun summaryIncludesTotalSkippedAndSeparateDuplicateConflictCounts() {
+        val summary = LocalBackupService.Result(total = 4, imported = 1, duplicates = 2, conflicts = 1, invalid = 0, failed = 0, importedCallLogs = 2).summary()
+        assertTrue(summary.contains("Skipped (duplicates/conflicts): 3"))
+        assertTrue(summary.contains("Duplicates: 2"))
+        assertTrue(summary.contains("Conflicts: 1"))
+        assertTrue(summary.contains("Call history added: 2"))
+    }
+
+    @Test fun exportRechecksOwnerAfterEncodingAndRejectsUnimportableData() = runBlocking {
+        db.leadDao.insertLead(lead("id", active))
+        var checks = 0
+        val changing = LocalBackupService(db, repository, { if (++checks == 5) "other-owner" else active })
+        try { changing.export(active); fail("expected owner change") } catch (e: BackupException) { assertEquals(BackupError.ACCOUNT_CHANGED, e.error) }
+        db.leadDao.insertLead(lead("id", active).copy(notes = "x".repeat(20_001)))
+        try { service.export(active); fail("expected unimportable export") } catch (e: BackupException) { assertEquals(BackupError.EXPORT_INVALID, e.error) }
     }
 
     private fun record(id: String, mobile: String) = JSONObject().apply { put("id", id); put("name", "Synthetic"); put("mobile", mobile) }

@@ -32,9 +32,16 @@ class LocalBackupService(
         val importedLeads: List<LeadEntity> = emptyList()
     ) {
         val success: Boolean get() = error == null && failed == 0
-        fun summary(context: android.content.Context? = null): String = if (error != null) backupErrorMessage(error, context) else if (context != null) {
-            context.getString(com.example.R.string.backup_import_summary, imported, duplicates, conflicts, invalid, failed, importedCallLogs)
-        } else "Import Complete!\nAdded: $imported records\nSkipped (Duplicates): $duplicates records\nConflicts: $conflicts\nInvalid: $invalid\nFailed: $failed\nCall history added: $importedCallLogs"
+        fun summary(context: android.content.Context? = null): String {
+            if (error != null) return backupErrorMessage(error, context)
+            val skippedTotal = maxOf(skipped, duplicates + conflicts)
+            return if (context != null) {
+                context.getString(com.example.R.string.backup_import_summary, imported, duplicates, conflicts, invalid, failed, importedCallLogs, skippedTotal)
+            } else {
+                val title = if (invalid > 0 || conflicts > 0) "Import finished with warnings!" else "Import Complete!"
+                "$title\nAdded: $imported records\nSkipped (duplicates/conflicts): $skippedTotal\nDuplicates: $duplicates\nConflicts: $conflicts\nInvalid: $invalid\nFailed: $failed\nCall history added: $importedCallLogs"
+            }
+        }
     }
 
     suspend fun export(ownerUid: String): String = withContext(Dispatchers.IO) {
@@ -47,25 +54,33 @@ class LocalBackupService(
             leads to logs
         }
         requireOwner(ownerUid)
-        if (snapshot.first.isEmpty()) "[]" else LocalBackupCodec.encode(snapshot.first, snapshot.second)
+        currentCoroutineContext().ensureActive()
+        val ioContext = currentCoroutineContext()
+        val text = if (snapshot.first.isEmpty()) "[]" else LocalBackupCodec.encode(snapshot.first, snapshot.second) { ioContext.ensureActive() }
+        requireOwner(ownerUid)
+        currentCoroutineContext().ensureActive()
+        text
     }
 
     suspend fun import(ownerUid: String, text: String): Result = withContext(Dispatchers.IO) {
         var total = 0
         var invalid = 0
         var attempted = 0
+        var committed: Result? = null
         try {
             requireOwner(ownerUid)
             currentCoroutineContext().ensureActive()
-            val parsed = LocalBackupCodec.parse(text, ownerUid, now())
+            val ioContext = currentCoroutineContext()
+            val parsed = LocalBackupCodec.parse(text, ownerUid, now()) { ioContext.ensureActive() }
             total = parsed.total
             invalid = parsed.invalid
             if (parsed.records.isEmpty() && parsed.invalid > 0) return@withContext Result(total = total, invalid = invalid, failed = invalid, error = BackupError.INVALID_RECORD)
             currentCoroutineContext().ensureActive()
-            database.withTransaction {
+            val result = database.withTransaction {
                 requireOwner(ownerUid)
                 currentCoroutineContext().ensureActive()
                 val existing = database.leadDao.getAllLeadsList(ownerUid)
+                val deletedIds = database.leadSyncMetadataDao.getDeletedOrPendingLeadIds(ownerUid).toSet()
                 val byId = existing.associateByTo(mutableMapOf()) { it.id }
                 val byMobile = mutableMapOf<String, LeadEntity>()
                 existing.sortedBy { it.id }.filterNot { it.isDraft }.forEach { lead ->
@@ -85,6 +100,9 @@ class LocalBackupService(
                     currentCoroutineContext().ensureActive()
                     val lead = record.lead
                     val mobile = LeadValidator.normalizeMobile(lead.mobile)
+                    // A merge must not silently undo an explicit deletion (including drafts or
+                    // a pending DELETE without metadata). Never attach its history as an orphan.
+                    if (lead.id in deletedIds) { conflicts++; continue }
                     val sameId = byId[lead.id]
                     if (sameId != null) {
                         if (mobile.isNotBlank() && LeadValidator.normalizeMobile(sameId.mobile) != mobile) {
@@ -122,10 +140,15 @@ class LocalBackupService(
                 Result(total = parsed.total, imported = committable.size, skipped = duplicates + conflicts, duplicates = duplicates,
                     conflicts = conflicts, invalid = parsed.invalid, importedCallLogs = logs.size, importedLeads = committable.map { it.lead })
             }
+            committed = result
+            requireOwner(ownerUid)
+            currentCoroutineContext().ensureActive()
+            result
         } catch (e: CancellationException) {
             throw e
         } catch (e: BackupException) {
-            Result(total = total, invalid = invalid, failed = attempted, error = e.error)
+            if (e.error == BackupError.ACCOUNT_CHANGED && committed != null) committed.copy(error = e.error)
+            else Result(total = total, invalid = invalid, failed = attempted, error = e.error)
         } catch (_: Exception) {
             Result(total = total, invalid = invalid, failed = attempted, error = BackupError.DATABASE)
         }

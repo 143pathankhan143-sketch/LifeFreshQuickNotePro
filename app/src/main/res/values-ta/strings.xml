@@ -425,7 +425,7 @@
     <string name="settings_confirm_backup_msg">இந்தக் கணக்கின் வரைவு அல்லாத CRM பதிவுகளை மேகத்தில் ஒத்திசைக்கவும். இருக்கும் மேக பதிவுகள் ஒத்திசைவு விதிகளின்படி புதுப்பிக்கப்படலாம்; இது முழு தரவுத்தளத்தை மாற்றாது. உள்ளூர் வரைபுகள் ஒருபோதும் பதிவேற்றப்படாது.</string>
     <string name="settings_confirm_backup_btn">பிரதியை உறுதிப்படுத்து</string>
     <string name="settings_confirm_import">உள்ளூர் இறக்குமதியை உறுதிப்படுத்து</string>
-    <string name="settings_confirm_import_msg">தேர்ந்த JSON பிரதியிலிருந்து வாடிக்கையாளர் தகவல்களை இறக்குமதி இணைக்கிறது. நகல் பதிவுகள் மேலெழுதப்படாது; பொருந்தும் அழைப்பு வரலாறு இணைக்கப்படலாம்.</string>
+    <string name="settings_confirm_import_msg">தேர்ந்த JSON பிரதியிலிருந்து வாடிக்கையாளர் தகவல்களை இறக்குமதி இணைக்கிறது. நகல் பதிவுகள் மேலெழுதப்படாது; பொருந்தும் அழைப்பு வரலாறு இணைக்கப்படலாம். ஏற்கெனவே நீக்கப்பட்ட அறியப்பட்ட IDகள் மோதலாகத் தவிர்க்கப்படும்.</string>
     <string name="settings_browse_backup">பிரதியை உற்றுநோக்கு</string>
     <string name="settings_delete_cloud_title">மேக பிரதியை அழிக்கவா?</string>
     <string name="settings_delete_cloud_msg">இந்தக் கணக்கின் மேக CRM பிரதி பதிவுகள் நீக்கப்படும். உரிமையாளரின் மதிப்பாய்வுக்காக பழைய மேக வரைபுகள் பாதுகாக்கப்படுகின்றன. உள்ளூர் பதிவுகள் நீக்கப்படாது; பின்னர் ஒத்திசைவு அவற்றை மீண்டும் பதிவேற்றலாம்.</string>
@@ -438,6 +438,8 @@
     <string name="settings_confirm_export">உள்ளூர் ஏற்றுமதியை உறுதிப்படுத்து</string>
     <string name="settings_confirm_export_msg">உங்கள் CRM தரவின் JSON பிரதியை உருவாக்கவும். கோப்பு Downloads அல்லது பழைய Android இல் செயலியின் தனிப்பட்ட Downloads இல் சேமிக்கப்படும். இதில் உணர்திறன் தரவு உள்ளது; கவனமாக சேமிக்கவும் அல்லது பகிரவும்.</string>
     <string name="settings_confirm_export_btn">ஏற்றுமதியை உறுதிப்படுத்து</string>
+    <string name="settings_confirm_share">பிரதியைப் பகிர்வதை உறுதிப்படுத்து</string>
+    <string name="settings_confirm_share_msg">இந்த JSON பிரதியில் உள்ளூர் வரைபுகள் மற்றும் அழைப்பு வரலாறு உட்பட உணர்திறன் CRM தரவு உள்ளது. நீங்கள் தேர்ந்தெடுக்கும் செயலியுடன் பகிரப்படும்; நம்பகமான நபர்கள் அல்லது செயலிகளுடன் மட்டும் பகிரவும்.</string>
     <string name="settings_delete_local_title">உள்ளூர் தரவை அழிக்கவா?</string>
     <string name="settings_delete_local_msg">இது நிரந்தரம். செயலில் உள்ள பணியிடத்தின் CRM பதிவுகள், அழைப்பு வரலாறு, நினைவூட்டல்கள் மற்றும் AI அரட்டைகள் மட்டும் நீக்கப்படும். பிற கணக்குகள் மற்றும் தனிப்பயன் அமைப்புகள் நீக்கப்படாது. முக்கிய தரவை முதலில் ஏற்றுமதி செய்யவும்.</string>
     <string name="settings_export_json">JSON பிரதியை ஏற்றுமதி செய்</string>
@@ -994,28 +996,35 @@
     <string name="settings_legacy_claim_failed">பழைய உள்ளூர் பதிவுகளை மாற்ற முடியவில்லை. பகுதி மாற்றம் சேமிக்கப்படவில்லை; மீண்டும் முயற்சிக்கவும்.</string>
     <string name="backup_error_json">இது செல்லுபடியாகும் LifeFresh காப்புப்பிரதி அல்ல. சரியான JSON கோப்பைத் தேர்ந்தெடுக்கவும்.</string>
     <string name="backup_error_version">இந்த காப்புப்பிரதி பதிப்பு ஆதரிக்கப்படவில்லை. பொருத்தமான காப்புப்பிரதியைத் தேர்ந்தெடுக்கவும் அல்லது செயலியைப் புதுப்பிக்கவும்.</string>
-    <string name="backup_error_size">காப்புப்பிரதி மிகப் பெரியது (அதிகபட்சம் 10 MB). சிறிய கோப்பைத் தேர்ந்தெடுக்கவும்.</string>
-    <string name="backup_error_records">காப்புப்பிரதியில் அதிக பதிவுகள் உள்ளன. சிறிய கோப்பைத் தேர்ந்தெடுக்கவும்.</string>
+    <string name="backup_error_size">பிரதி 10 MB ஐ மீறுகிறது. சிறிய கோப்பைத் தேர்ந்தெடுக்கவும் அல்லது ஏற்றுமதி தரவை குறைக்கவும்.</string>
+    <string name="backup_error_records">பிரதி பதிவு வரம்பை மீறுகிறது (10,000 லீடுகள்; ஒரு லீட்டுக்கு 1,000 அழைப்பு பதிவுகள்; மொத்தம் 100,000). சிறிய கோப்பைத் தேர்ந்தெடுக்கவும் அல்லது ஏற்றுமதி தரவை குறைக்கவும்.</string>
     <string name="backup_error_empty">காப்புப்பிரதியில் பதிவுகள் இல்லை.</string>
     <string name="backup_error_invalid">செல்லுபடியாகும் பதிவுகள் இல்லை. காப்புப்பிரதியைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.</string>
-    <string name="backup_error_account">செயலில் உள்ள கணக்கு மாறியது அல்லது கிடைக்கவில்லை. சரியான கணக்கில் உள்நுழைந்து மீண்டும் முயற்சிக்கவும்.</string>
+    <string name="backup_error_export_invalid">சில உள்ளூர் பதிவுகளை இணக்கமான பிரதியாக ஏற்றுமதி செய்ய முடியாது. அவற்றின் புலங்களைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.</string>
+    <string name="backup_error_account">செயலில் உள்ள கணக்கு அல்லது பணியிடம் மாறியது அல்லது கிடைக்கவில்லை. சரியான கணக்கிற்குத் திரும்பி மீண்டும் முயற்சிக்கவும்.</string>
     <string name="backup_error_database">காப்புப்பிரதியைச் சேமிக்க முடியவில்லை. பகுதி இறக்குமதி சேமிக்கப்படவில்லை; மீண்டும் முயற்சிக்கவும்.</string>
     <string name="backup_error_cancelled">காப்புப்பிரதி செயல் ரத்து செய்யப்பட்டது. வெற்றி தெரிவிக்கப்படவில்லை.</string>
     <string name="backup_error_unknown">காப்புப்பிரதி செயலை முடிக்க முடியவில்லை. மீண்டும் முயற்சிக்கவும்.</string>
+    <string name="backup_operation_busy">மற்றொரு பிரதி செயல்பாடு ஏற்கெனவே நடைபெறுகிறது. காத்திருந்து மீண்டும் முயற்சிக்கவும்.</string>
     <string name="backup_import_summary">சேர்க்கப்பட்டவை: %1$d பதிவுகள்
-தவிர்க்கப்பட்டவை (நகல்கள்): %2$d
-முரண்பாடுகள்: %3$d
+தவிர்க்கப்பட்டவை (நகல்கள்/மோதல்கள்): %7$d
+நகல்கள்: %2$d
+மோதல்கள்: %3$d
 செல்லாதவை: %4$d
 தோல்வி: %5$d
 சேர்க்கப்பட்ட அழைப்பு வரலாறு: %6$d</string>
     <string name="backup_import_time">%1$s\nநேரம்: %2$s</string>
     <string name="backup_import_failed">உள்ளூர் இறக்குமதி தோல்வி</string>
     <string name="backup_import_warning">எச்சரிக்கைகளுடன் உள்ளூர் காப்புப்பிரதி மீட்டெடுக்கப்பட்டது</string>
+    <string name="backup_import_account_changed_after_commit">இறக்குமதி முடிந்த பிறகு கணக்கு மாற்றப்பட்டது. ஏற்கெனவே சேர்க்கப்பட்ட தரவு அசல் கணக்கில் இருக்கும்; மேலும் மாற்றங்கள் செய்யப்படவில்லை.</string>
     <string name="backup_import_success">உள்ளூர் காப்புப்பிரதி மீட்டெடுக்கப்பட்டது</string>
+    <string name="backup_local_success">உள்ளூர் பிரதி செயல்பாடு இந்தச் சாதனத்தில் முடிந்தது. கீழே உள்ள விவரங்களைப் பார்க்கவும்.</string>
     <string name="backup_import_error">இறக்குமதி பிழை</string>
     <string name="backup_read_failed">தேர்ந்தெடுத்த காப்புப்பிரதியைப் படிக்க முடியவில்லை. கோப்பு அணுகலைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.</string>
+    <string name="backup_picker_failed">கோப்பு தேர்வியைத் திறக்க முடியவில்லை. மீண்டும் முயற்சிக்கவும்.</string>
     <string name="backup_share_error">பகிர்வு பிழை</string>
     <string name="backup_share_failed">இந்த காப்புப்பிரதியை பகிர தயார் செய்ய முடியவில்லை. மீண்டும் முயற்சிக்கவும்.</string>
+    <string name="backup_share_launch_failed">பகிர்வு தேர்வியைத் திறக்க முடியவில்லை. எந்தப் பிரதியும் பகிரப்படவில்லை; மீண்டும் முயற்சிக்கவும்.</string>
     <string name="backup_export_success">தரவுத்தள காப்புப்பிரதி ஏற்றுமதி செய்யப்பட்டது</string>
     <string name="backup_export_saved">%1$s இல் சேமிக்கப்பட்டது: %2$s\nநேரம்: %3$s</string>
     <string name="backup_export_failed">ஏற்றுமதி தோல்வி</string>
@@ -1027,8 +1036,10 @@
     <string name="backup_location_downloads">பதிவிறக்கங்கள்</string>
     <string name="backup_location_private">செயலி பதிவிறக்கங்கள் (தனிப்பட்டது)</string>
     <string name="backup_progress_preparing">காப்புப்பிரதி தயாராகிறது…</string>
+    <string name="backup_local_progress">உள்ளூர் பிரதி செயலாக்கப்படுகிறது. முடியும் வரை செயலியைத் திறந்தே வைத்திருக்கவும்.</string>
     <string name="backup_progress_restoring">பதிவுகள் மீட்டெடுக்கப்படுகின்றன…</string>
     <string name="backup_progress_saving">காப்புப்பிரதி சேமிக்கப்படுகிறது…</string>
+    <string name="backup_progress_sharing">பகிர்வதற்காக பிரதி தயாரிக்கப்படுகிறது…</string>
     <string name="backup_progress_finalizing">காப்புப்பிரதி முடிக்கப்படுகிறது…</string>
     <string name="settings_local_pending">மேக மாற்றங்கள் நிலுவையில் இருக்கும்போது உள்ளூர் தரவை அழிக்க முடியாது. முதலில் ஒத்திசைக்கவும் அல்லது சிக்கல்களைத் தீர்க்கவும்.</string>
     <string name="settings_local_reset_failed">உள்ளூர் சுத்தம் தோல்வியடைந்தது. வெற்றி தெரிவிக்கப்படவில்லை; மீண்டும் முயற்சிக்கவும்.</string>
