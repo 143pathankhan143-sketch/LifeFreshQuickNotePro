@@ -51,7 +51,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 | Android instrumented test files | 1 |
 | Markdown files | 80 |
 | Android namespace | `com.example` |
-| Application ID | `com.lifefreshcrm.pro.inkgql This is the application ID but it needs to be renamed with this ID. com.lifefreshcrm.pro ` |
+| Application ID | `com.lifefreshcrm.pro` (owner-corrected application ID) |
 | SDK | min 24, target 36, compile 36 minor 1 |
 | App version | versionCode 2; versionName 1.0.1 |
 | Build | AGP 9.1.1; Kotlin catalog 2.2.10; KSP 2.3.4; R8/minify & shrinkResources enabled for release |
@@ -80,7 +80,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 - [ ] First read root `AGENTS.md`; communicate in Hinglish. Error/bug-fix PRs have standing approval there to push, create and merge without another prompt; all other PRs require explicit user approval and must not be automatically pushed or merged.
 - [ ] Before executing: identify actual branch, `git status`, HEAD SHA, active worktree and local changes. Compare to requested base; if drift, update evidence and stop on conflicts. Never overwrite unrelated user work.
 - [ ] One batch/sub-batch at a time, separate branch/PR as appropriate. No automatic push/merge except the standing error-fix approval in root `AGENTS.md`; deployment, credential rotation, Play Console submission or production rollout still require separate explicit authorization. No real customer data in tests, screenshots or logs.
-- [ ] Preserve `namespace = "com.example"`, `applicationId = "com.lifefreshcrm.pro.inkgql"`, package identity, signing continuity, existing localization and feature contracts. Do not change namespace or add external Maven dependencies without explicit confirmation.
+- [ ] Preserve `namespace = "com.example"`, `applicationId = "com.lifefreshcrm.pro"`, package identity, signing continuity, existing localization and feature contracts. Do not change namespace or add external Maven dependencies without explicit confirmation.
 - [ ] Never restore `fallbackToDestructiveMigration()` or clear user data to bypass migration failures. Do not fake test results or mark unchecked tasks completed. Keep migration history and existing tests.
 - [ ] Original exclusions [O4], [O12], [O24] are retained for **code changes** unless owner separately approves expanded scope. Verification is mandatory where relevant; see section 15. No changes to `google-services.json`, Firebase/OAuth SHA-1 configuration, logout/deletion backend/lifecycle redesign, Gradle wrapper, CI, `debug.keystore` or `GenerateRingtonesTask` without permission. If any exclusion blocks launch, document blocker and obtain approval or use safe supported workaround. New rules/backend reporting may need separate deployment approval.
 - [ ] Every patch: failing regression test first where feasible → smallest safe fix → targeted tests → broader tests/build → real-device smoke → diff review. No broad formatting or speculative rewrite. Use Android SDK/existing deps first. Compile each batch before next; if unavailable, mark BLOCKED and hand off to Android Studio, don't proceed with unverified dependent edits.
@@ -429,7 +429,7 @@ This is the missing production batch in original 23-item plan. Policy items appl
 
 ### A6-01 [P0/P1] Test suite and clean candidate [O21, O22]
 **Paths:** `ITEST/ExampleInstrumentedTest.kt` (~21), `TEST/` existing suite, `app/schemas/`, Gradle build scripts.
-- [ ] Fix example instrumented test expected package from `com.example` to `com.lifefreshcrm.pro.inkgql` for normal configured build. Prefer verify against expected explicit release identity; don't change namespace to satisfy test.
+- [ ] Fix example instrumented test expected package from `com.example` to `com.lifefreshcrm.pro` for normal configured build. Prefer verify against expected explicit release identity; don't change namespace to satisfy test.
 - [ ] Complete critical tests from section 14 alongside A1–A5, not at the end only. Add missing migration pair and chain tests, preserve existing 42 files and update stale assertions deliberately. Test real release minification, signed upgrade from published/closed test version, no data loss.
 - [ ] Android Studio/authorized CI commands, with existing wrapper if available; otherwise installed compatible Gradle `gradle` in place of `./gradlew` (Windows `gradlew.bat` if wrapper exists):
 
