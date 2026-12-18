@@ -348,8 +348,8 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 
 ### A4-04 [P1/S] Save/share backup and report storage correctness [O20 + NEW]
 **Paths:** `SRC/ui/screens/settings/SettingsComponents.kt` (`saveBackupToDownloads` ~255–272), `SRC/ui/screens/ReportsTab.kt` (~479–498), `SRC/ui/screens/SettingsTab.kt`, `SRC/pdf/PdfGenerator.kt`.
-- [ ] MediaStore: create pending row, write/close successfully, mark `IS_PENDING=0`; if open/output/write/update fails, delete inserted row; don't return success with null/empty stream. For pre-29 use supported Storage Access Framework/user-selected destination or app-private path + FileProvider; avoid external `Uri.fromFile`. Existing maxSdk28 storage permissions only when needed for retained legacy flow. Audit every external URI use including reports, not backup only.
-- [ ] Show truthful async save progress/error, avoid blocked UI; grant read access only; preserve explicit user action to share/export. No empty export mislabeled success, don't leave broken downloads.
+- [x] MediaStore: create pending row, write/close successfully, mark `IS_PENDING=0`; if open/output/write/update fails, delete inserted row; don't return success with null/empty stream. For pre-29 use supported Storage Access Framework/user-selected destination or app-private path + FileProvider; avoid external `Uri.fromFile`. Existing maxSdk28 storage permissions only when needed for retained legacy flow. Audit every external URI use including reports, not backup only.
+- [x] Show truthful async save progress/error, avoid blocked UI; grant read access only; preserve explicit user action to share/export. No empty export mislabeled success, don't leave broken downloads.
 **Acceptance:** failed MediaStore insertion/write cleans row; save/open/share on API 24, 28, 29+ and latest; permission denied clean; cache provider denies arbitrary files.
 
 ### A4-05 [P1/S] Localization, accessibility and permission UX [O17 + NEW]
