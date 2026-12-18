@@ -2,7 +2,7 @@
 
 Everything in this file happens **in your browser / on your console / on your device** — I cannot do these. Code-ready inputs (pages, drafts, inventory, this checklist) are already in the repo. Work through in order; each box is one action.
 
-Base: `main` @ 5b413a8 (+ PRs merged per sequence). Signed APK build passes (owner-verified 2026-12-16). App version: 1.0.1, versionCode 2, targetSdk 36, minSdk 24, release minify+shrink ON. AI disabled. No RECORD_AUDIO, no storage permissions, no analytics/ads SDKs.
+Base: `main` @ 5b413a8 (+ PRs merged per sequence). Signed APK build passes (owner-verified 2026-12-16). App version: 1.0.1, versionCode 4, targetSdk 36, minSdk 24, release minify+shrink ON. AI disabled. No RECORD_AUDIO, no storage permissions, no analytics/ads SDKs.
 
 ---
 

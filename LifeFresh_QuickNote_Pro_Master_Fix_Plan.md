@@ -53,7 +53,7 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 | Android namespace | `com.example` |
 | Application ID | `com.lifefreshcrm.pro` (owner-corrected application ID) |
 | SDK | min 24, target 36, compile 36 minor 1 |
-| App version | versionCode 2; versionName 1.0.1 |
+| App version | versionCode 4; versionName 1.0.1 |
 | Build | AGP 9.1.1; Kotlin catalog 2.2.10; KSP 2.3.4; R8/minify & shrinkResources enabled for release |
 | Local DB | Room 2.7.0, schema v18, migrations 5→18, exportSchema=false |
 | Backend | Firebase Auth, Firestore; WorkManager sync |

@@ -4,7 +4,7 @@ Native Android **CRM + Quick Notes** app (Kotlin / Jetpack Compose), originally 
 Google AI Studio and converted from the LifeFresh CRM. Offline-first by design: Room is the
 source of truth, Firestore is an optional sync target.
 
-**Application ID (Android package):** `com.lifefreshcrm.pro` · **Version:** 1.0.1 (code 2)
+**Application ID (Android package):** `com.lifefreshcrm.pro` · **Version:** 1.0.1 (code 4)
 **Source namespace:** `com.example` · **minSdk:** 24 · **targetSdk / compileSdk:** 36
 
 ## First public release: non-AI business CRM (16 December 2026)
