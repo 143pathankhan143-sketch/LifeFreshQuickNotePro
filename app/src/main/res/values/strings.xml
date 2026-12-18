@@ -1186,7 +1186,6 @@ Call history added: %6$d</string>
     <string name="what_new_item_5">Added professional CRM PDF report download, sharing and an easy report guide.</string>
     <string name="what_new_item_6">Improved Alarm Settings with instant save feedback and clearer permission status.</string>
     <string name="what_new_item_7">Improved navigation, Light/Dark theme readability, accessibility and overall stability.</string>
-    <string name="cd_clear_search">Clear Search</string>
     <string name="settings_lang_pack_removed">Language pack removed</string>
     <string name="voice_mic_permission_needed">Microphone permission needed - allow Record audio in Settings.</string>
     <string name="sync_consent_title">Enable Automatic Cloud Sync?</string>
