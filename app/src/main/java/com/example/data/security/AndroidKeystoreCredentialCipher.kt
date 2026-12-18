@@ -7,7 +7,6 @@ import android.util.Base64
 import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -15,7 +14,12 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Versioned envelope: fixed prefix + canonical Base64(12-byte IV || ciphertext || 16-byte GCM tag). */
+/**
+ * Versioned envelope: fixed prefix + canonical Base64(12-byte IV || ciphertext || 16-byte GCM tag).
+ * Format intentionally unchanged: values encrypted before the Keystore-IV change decrypt with the
+ * same envelope (decrypt still reads the IV from the envelope). Never delete protected entries
+ * when upgrading; the LFK1 format is the compatibility contract.
+ */
 internal object CredentialEnvelope {
     const val PREFIX = "LFK1:"
     private const val IV_SIZE = 12
@@ -97,10 +101,12 @@ internal class AndroidKeystoreCredentialCipher(private val alias: String = ALIAS
                     ?: throw CredentialCipherException(CredentialIssue.STORAGE_UNAVAILABLE)
             }
         }
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        // Randomized encryption is mandatory (setRandomizedEncryptionRequired(true)); the
+        // Keystore itself generates the GCM IV. Never supply a caller-generated IV.
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+        val iv = cipher.iv ?: throw CredentialCipherException(CredentialIssue.STORAGE_UNAVAILABLE)
         return CredentialEnvelope.encode(iv, cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)))
     }
 
