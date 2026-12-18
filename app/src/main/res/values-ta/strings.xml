@@ -1176,4 +1176,17 @@
     <string name="settings_cloud_online">இணையம் கிடைக்கிறது; கிளவுட் அணுகலை சரிபார்க்க இணைப்பைச் சரிபார்க்கவும்.</string>
     <string name="settings_cloud_online_badge">இணையம் கிடைக்கிறது</string>
     <string name="crm_cloud_found_drafts">%1$d கிளவுட் வாடிக்கையாளர்கள் கிடைத்தனர்; உரிமையாளர் மதிப்பாய்வுக்காக %2$d பழைய வரைவுகள் பாதுகாக்கப்பட்டுள்ளன.</string>
+    <string name="alarm_channel_name">அலாரம் நினைவூட்டல்கள்</string>
+    <string name="alarm_channel_desc">அமைப்பு அலாரம் கடிகார நினைவூட்டல் அறிவிப்புகள்.</string>
+    <string name="alarm_action_snooze_5m">ஸ்னூஸ் (5 நிமிடம்)</string>
+    <string name="what_new_item_1">Dashboard, Leads, Reports மற்றும் Settings முழுவதும் மேம்பட்ட பிரீமியம் வடிவமைப்பு.</string>
+    <string name="what_new_item_2">பாதுகாப்பான Cloud Backup, Cloud Restore மற்றும் Automatic Sync கட்டுப்பாடுகள் சேர்க்கப்பட்டன.</string>
+    <string name="what_new_item_3">சுத்தமான quick actions, Archive/Restore மற்றும் பாதுகாப்பான Delete confirmation உடன் Lead மேலாண்மை மேம்படுத்தப்பட்டது.</string>
+    <string name="what_new_item_4">Compact reminders, coaching notes மற்றும் தெளிவான activity தகவலுடன் Client Profiles மேம்படுத்தப்பட்டது.</string>
+    <string name="what_new_item_5">தொழில்முறை CRM PDF அறிக்கை பதிவிறக்கம், பகிர்வு மற்றும் வழிகாட்டி சேர்க்கப்பட்டது.</string>
+    <string name="what_new_item_6">உடனடி save feedback மற்றும் தெளிவான permission நிலையுடன் Alarm Settings மேம்படுத்தப்பட்டது.</string>
+    <string name="what_new_item_7">மேம்பட்ட navigation, Light/Dark theme வாசிப்புத்திறன், accessibility மற்றும் நிலைத்தன்மை.</string>
+    <string name="cd_clear_search">தேடலை அழி</string>
+    <string name="settings_lang_pack_removed">மொழி தொகுப்பு நீக்கப்பட்டது</string>
+    <string name="voice_mic_permission_needed">மைக்ரோஃபோன் அனுமதி தேவை - அமைப்புகளில் Record audio அனுமதிக்கவும்.</string>
 </resources>

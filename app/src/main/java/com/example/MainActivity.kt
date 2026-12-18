@@ -592,7 +592,7 @@ fun MainScreen(viewModel: CRMViewModel, authViewModel: com.example.ui.viewmodel.
             } else {
                 Toast.makeText(
                     context,
-                    "Mic permission chahiye - Settings me 'Record audio' allow karo.",
+                    context.getString(R.string.voice_mic_permission_needed),
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -1161,13 +1161,13 @@ fun ChangelogDialog(viewModel: com.example.ui.viewmodel.CRMViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val features = listOf(
-                    "Refined premium design across Dashboard, Leads, Reports and Settings.",
-                    "Added secure Cloud Backup, Cloud Restore and Automatic Sync controls.",
-                    "Improved Lead management with cleaner quick actions, Archive/Restore and safer Delete confirmation.",
-                    "Enhanced Client Profiles with compact reminders, coaching notes and clearer activity information.",
-                    "Added professional CRM PDF report download, sharing and an easy report guide.",
-                    "Improved Alarm Settings with instant save feedback and clearer permission status.",
-                    "Improved navigation, Light/Dark theme readability, accessibility and overall stability."
+                    stringResource(R.string.what_new_item_1),
+                    stringResource(R.string.what_new_item_2),
+                    stringResource(R.string.what_new_item_3),
+                    stringResource(R.string.what_new_item_4),
+                    stringResource(R.string.what_new_item_5),
+                    stringResource(R.string.what_new_item_6),
+                    stringResource(R.string.what_new_item_7)
                 )
                 
                 features.forEach { feature ->

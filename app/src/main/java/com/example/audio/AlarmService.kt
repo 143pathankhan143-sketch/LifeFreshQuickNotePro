@@ -63,8 +63,8 @@ class AlarmService : Service() {
         private fun postForegroundStartFallback(context: Context, ownerUid: String, leadId: String) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val name = "Alarm Reminders"
-                    val desc = "System Alarm clock reminder notifications."
+                    val name = context.getString(R.string.alarm_channel_name)
+                    val desc = context.getString(R.string.alarm_channel_desc)
                     val channel = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH).apply {
                         description = desc
                         enableVibration(true)
@@ -294,9 +294,9 @@ class AlarmService : Service() {
             .setAutoCancel(false)
             .setFullScreenIntent(contentPending, true)
             .setContentIntent(contentPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Dismiss", dismissPending)
-            .addAction(android.R.drawable.ic_lock_idle_alarm, "Snooze (5m)", snoozePending)
-            .addAction(android.R.drawable.ic_menu_save, "Complete", completePending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, serviceContext.getString(R.string.alarm_btn_dismiss), dismissPending)
+            .addAction(android.R.drawable.ic_lock_idle_alarm, serviceContext.getString(R.string.alarm_action_snooze_5m), snoozePending)
+            .addAction(android.R.drawable.ic_menu_save, serviceContext.getString(R.string.alarm_btn_complete), completePending)
             .build()
 
         val manager = serviceContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -380,8 +380,8 @@ class AlarmService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Alarm Reminders"
-            val desc = "System Alarm clock reminder notifications."
+            val name = serviceContext.getString(R.string.alarm_channel_name)
+            val desc = serviceContext.getString(R.string.alarm_channel_desc)
             val importance = NotificationManager.IMPORTANCE_HIGH
             val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
                 description = desc

@@ -1176,4 +1176,17 @@ Call history added: %6$d</string>
     <string name="settings_cloud_online">Internet is available; use Check Connection to verify cloud access.</string>
     <string name="settings_cloud_online_badge">Internet available</string>
     <string name="crm_cloud_found_drafts">Found %1$d cloud customers; %2$d legacy drafts were preserved for owner review.</string>
+    <string name="alarm_channel_name">Alarm Reminders</string>
+    <string name="alarm_channel_desc">System alarm clock reminder notifications.</string>
+    <string name="alarm_action_snooze_5m">Snooze (5m)</string>
+    <string name="what_new_item_1">Refined premium design across Dashboard, Leads, Reports and Settings.</string>
+    <string name="what_new_item_2">Added secure Cloud Backup, Cloud Restore and Automatic Sync controls.</string>
+    <string name="what_new_item_3">Improved Lead management with cleaner quick actions, Archive/Restore and safer Delete confirmation.</string>
+    <string name="what_new_item_4">Enhanced Client Profiles with compact reminders, coaching notes and clearer activity information.</string>
+    <string name="what_new_item_5">Added professional CRM PDF report download, sharing and an easy report guide.</string>
+    <string name="what_new_item_6">Improved Alarm Settings with instant save feedback and clearer permission status.</string>
+    <string name="what_new_item_7">Improved navigation, Light/Dark theme readability, accessibility and overall stability.</string>
+    <string name="cd_clear_search">Clear Search</string>
+    <string name="settings_lang_pack_removed">Language pack removed</string>
+    <string name="voice_mic_permission_needed">Microphone permission needed - allow Record audio in Settings.</string>
 </resources>
