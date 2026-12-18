@@ -22,19 +22,21 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.R
 
 class AlarmService : Service() {
     private var mediaPlayer: MediaPlayer? = null
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var autoStopJob: Job? = null
 
     companion object {
         private const val TAG = "AlarmService"
         private const val CHANNEL_ID = "alarm_reminders_channel"
-        private const val NOTIFICATION_ID = 9999
+        const val NOTIFICATION_ID = 9999
 
         fun startService(context: Context, ownerUid: String, leadId: String) {
             val intent = Intent(context, AlarmService::class.java).apply {
@@ -42,10 +44,61 @@ class AlarmService : Service() {
                 putExtra("owner_uid", ownerUid)
                 putExtra("lead_id", leadId)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: SecurityException) {
+                // Android refuses foreground-service starts from the background in some
+                // states (API 31+); fail soft with a visible reminder notification.
+                Log.e(TAG, "Foreground alarm service start denied; posting fallback notification", e)
+                postForegroundStartFallback(context, ownerUid, leadId)
+            } catch (e: IllegalStateException) {
+                // ForegroundServiceStartNotAllowedException (API 31+) is an IllegalStateException.
+                Log.e(TAG, "Foreground alarm service start not allowed; posting fallback notification", e)
+                postForegroundStartFallback(context, ownerUid, leadId)
+            }
+        }
+
+        private fun postForegroundStartFallback(context: Context, ownerUid: String, leadId: String) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val name = "Alarm Reminders"
+                    val desc = "System Alarm clock reminder notifications."
+                    val channel = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = desc
+                        enableVibration(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                        setSound(null, null)
+                    }
+                    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    manager.createNotificationChannel(channel)
+                }
+                val contentIntent = PendingIntent.getActivity(
+                    context,
+                    ReminderPolicy.alarmRequestCode(ownerUid, leadId, "fallback_content"),
+                    Intent(context, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra("ringing_lead_id", leadId)
+                        putExtra("owner_uid", ownerUid)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setContentTitle(context.getString(R.string.common_reminder))
+                    .setContentText(context.getString(R.string.alarm_ringing))
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setAutoCancel(true)
+                    .setContentIntent(contentIntent)
+                    .build()
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(NOTIFICATION_ID, notification)
+            } catch (fallbackError: Exception) {
+                Log.e(TAG, "Fallback notification also failed; reminder stays pending for in-app recovery", fallbackError)
             }
         }
 
@@ -188,7 +241,7 @@ class AlarmService : Service() {
         }
         val dismissPending = PendingIntent.getBroadcast(
             serviceContext,
-            ("${lead.ownerUid}:${lead.id}:$dismissAction").hashCode(),
+            ReminderPolicy.alarmRequestCode(lead.ownerUid, lead.id, dismissAction),
             dismissIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -202,7 +255,7 @@ class AlarmService : Service() {
         }
         val snoozePending = PendingIntent.getBroadcast(
             serviceContext,
-            ("${lead.ownerUid}:${lead.id}:$snoozeAction").hashCode(),
+            ReminderPolicy.alarmRequestCode(lead.ownerUid, lead.id, snoozeAction),
             snoozeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -216,7 +269,7 @@ class AlarmService : Service() {
         }
         val completePending = PendingIntent.getBroadcast(
             serviceContext,
-            ("${lead.ownerUid}:${lead.id}:$completeAction").hashCode(),
+            ReminderPolicy.alarmRequestCode(lead.ownerUid, lead.id, completeAction),
             completeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -228,7 +281,7 @@ class AlarmService : Service() {
         }
         val contentPending = PendingIntent.getActivity(
             serviceContext,
-            ("${lead.ownerUid}:${lead.id}:content").hashCode(),
+            ReminderPolicy.alarmRequestCode(lead.ownerUid, lead.id, "content"),
             contentIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -249,6 +302,15 @@ class AlarmService : Service() {
             .build()
 
         val manager = serviceContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !manager.areNotificationsEnabled()) {
+            Log.w(TAG, "Notifications are disabled; alarm sound will play but the reminder notification may not appear")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = manager.getNotificationChannel(CHANNEL_ID)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+                Log.w(TAG, "Alarm channel is blocked; alarm notification will not appear until it is re-enabled")
+            }
+        }
         manager.notify(NOTIFICATION_ID, notification)
     }
 
@@ -367,6 +429,7 @@ class AlarmService : Service() {
         super.onDestroy()
         Log.d(TAG, "onDestroy service")
         autoStopJob?.cancel()
+        scope.cancel()
         stopRingtoneAndCleanup()
         ReminderScheduler.activeRingingLead.value = null
     }

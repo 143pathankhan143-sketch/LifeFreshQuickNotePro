@@ -2176,14 +2176,8 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         return "09:00"
     }
 
-    private fun reminderTriggerMillis(date: String, time: String): Long? {
-        val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { isLenient = false }
-        return try {
-            formatter.parse("$date $time")?.time
-        } catch (e: Exception) {
-            null
-        }
-    }
+    private fun reminderTriggerMillis(date: String, time: String): Long? =
+        com.example.audio.ReminderPolicy.parseReminderDateTime(date, time)
 
     private fun formatReminderForDisplay(date: String, time: String): String {
         val pretty = try {
