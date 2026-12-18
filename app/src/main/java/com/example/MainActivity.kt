@@ -95,6 +95,7 @@ import com.example.voice.VoiceCapabilities
 import com.example.voice.android.VoiceHandoff
 import com.example.voice.android.VoiceMicButton
 import com.example.config.ReleaseFeatureFlags
+import androidx.compose.ui.window.Dialog
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) {

@@ -1,7 +1,7 @@
 package com.example.auth
 
 class EmailChangeException(
-    val reason: Reason,
+    val reason: EmailChangeSupport.Reason,
     message: String? = null,
     cause: Throwable? = null
 ) : Exception(message ?: reason.name, cause)

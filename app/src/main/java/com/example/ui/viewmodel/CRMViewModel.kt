@@ -863,7 +863,11 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     private data class PendingCloudRestore(val ownerUid: String, val generation: Long)
 
     private val cloudRestoreService by lazy {
-        CloudRestoreService(database, repository) { cloudRestoreOwner() }
+        CloudRestoreService(
+            database = database,
+            repository = repository,
+            activeOwner = { cloudRestoreOwner() }
+        )
     }
 
     private val cloudRestoreFlow by lazy {

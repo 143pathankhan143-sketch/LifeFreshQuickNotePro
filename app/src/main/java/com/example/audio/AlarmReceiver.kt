@@ -77,10 +77,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 val lead = db.leadDao.getLeadById(leadId, ownerUid)
                 if (lead == null || lead.ownerUid != ownerUid) {
                     logWarn(TAG, "onReceive rejected: Lead not found or ownership mismatch")
-                    return@launch
-                }
-
-                when (action) {
+                } else when (action) {
                     AlarmActions.ACTION_START_ALARM, AlarmActions.LEGACY_ACTION_START_ALARM -> {
                         if (lead.reminderStatus == "Pending" && lead.status != "Complete" && !lead.archived) {
                             logDebug(TAG, "Received START_ALARM verified for lead")
