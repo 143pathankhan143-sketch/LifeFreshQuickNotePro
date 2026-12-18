@@ -341,9 +341,9 @@ All 264 text files par automated text/pattern scan (Kotlin, configuration, resou
 
 ### A4-03 [P1/S] PDF report correctness and privacy [O19, O5]
 **Paths:** `SRC/pdf/PdfGenerator.kt` (~103,170,231,277–281), `SRC/ui/screens/ReportsTab.kt`, `RES/xml/file_paths.xml`.
-- [ ] Derive single active, non-archived, non-draft list for headers and all tables (UI already filters active leads in one path; generator itself must enforce contract). If archived reporting intentional, make separate explicit mode and clearly labelled counts, not accidental inclusion.
-- [ ] Parse `lead.diseases` using `org.json.JSONArray` with safe legacy fallback; handle escaped commas/quotes, empty/malformed JSON and `otherDisease` according to existing display rules. Never accidentally reveal excluded fields.
-- [ ] `PdfDocument.close()` in try/finally; finish opened pages on normal path; write via temp file/rename, close streams on exception. Render explicit empty-state instead of blank table, test page breaks, long text, mixed languages/fonts/RTL and counts. Generate off UI thread, no huge unbounded work, show progress and actual failure. Use A1-08 secure reports path and unique names.
+- [x] Derive single active, non-archived, non-draft list for headers and all tables (UI already filters active leads in one path; generator itself must enforce contract). If archived reporting intentional, make separate explicit mode and clearly labelled counts, not accidental inclusion.
+- [x] Parse `lead.diseases` using `org.json.JSONArray` with safe legacy fallback; handle escaped commas/quotes, empty/malformed JSON and `otherDisease` according to existing display rules. Never accidentally reveal excluded fields.
+- [x] `PdfDocument.close()` in try/finally; finish opened pages on normal path; write via temp file/rename, close streams on exception. Render explicit empty-state instead of blank table, test page breaks, long text, mixed languages/fonts/RTL and counts. Generate off UI thread, no huge unbounded work, show progress and actual failure. Use A1-08 secure reports path and unique names.
 **Acceptance:** empty/all draft/all archived, active mix, malformed diseases JSON, long multi-page report, Unicode Hindi/Tamil/Urdu, concurrent export, write failure no partial file leak; release share works.
 
 ### A4-04 [P1/S] Save/share backup and report storage correctness [O20 + NEW]

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import com.example.data.database.LeadEntity
 import java.io.File
@@ -16,6 +17,11 @@ import java.util.Locale
 import com.example.R
 
 object PdfGenerator {
+
+    // Sans-serif keeps Latin metrics sane and lets the platform text stack do
+    // full shaping/fallback (incl. Indic and Arabic scripts) for embedded fonts.
+    private val BODY_TYPEFACE: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+    private val BOLD_TYPEFACE: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
 
     /**
      * Generates a structural CRM Report PDF and stores it in the app's cache directory.
@@ -75,12 +81,14 @@ object PdfGenerator {
             textSize = 20f
             isAntiAlias = true
             isFakeBoldText = true
+            typeface = BOLD_TYPEFACE
         }
 
         val metaPaint = Paint().apply {
             color = lifeFreshMeta
             textSize = 10f
             isAntiAlias = true
+            typeface = BODY_TYPEFACE
         }
 
         val sectionPaint = Paint().apply {
@@ -88,6 +96,7 @@ object PdfGenerator {
             textSize = 14f
             isAntiAlias = true
             isFakeBoldText = true
+            typeface = BOLD_TYPEFACE
         }
 
         val headBgPaint = Paint().apply {
@@ -100,12 +109,14 @@ object PdfGenerator {
             textSize = 9f
             isAntiAlias = true
             isFakeBoldText = true
+            typeface = BOLD_TYPEFACE
         }
 
         val rowTextPaint = Paint().apply {
             color = lifeFreshDarkText
             textSize = 9f
             isAntiAlias = true
+            typeface = BODY_TYPEFACE
         }
 
         val borderPaint = Paint().apply {
@@ -141,6 +152,7 @@ object PdfGenerator {
                 textSize = 8f
                 textAlign = Paint.Align.CENTER
                 isAntiAlias = true
+                typeface = BODY_TYPEFACE
             }
             canvas.drawText(context.getString(R.string.pdf_page, pageNum), (pageWidth / 2).toFloat(), (pageHeight - 20).toFloat(), footerPaint)
         }
@@ -287,11 +299,23 @@ object PdfGenerator {
                 val array = JSONArray(trimmed)
                 (0 until array.length()).mapNotNull { index -> array.opt(index) as? String }
             } catch (_: Exception) {
-                trimmed.removePrefix("[").removeSuffix("]").split(',').map { it.trim().trim('"') }
+                // Malformed legacy array: strip brackets/quotes per token rather than crash.
+                trimmed.removePrefix("[").removeSuffix("]")
+                    .split(',')
+                    .map { token -> token.trim().trim('"', '[', ']', ' ') }
+                    .filter { it.isNotEmpty() }
             }
         } else trimmed.split(',')
         return values.map { it.trim() }.filter { it.isNotEmpty() }
             .joinToString(", ") { if (it.equals("Other", true) && other.isNotBlank()) other else it }
+    }
+
+    /** True for Unicode combining/enclosing marks (e.g. Indic vowel signs, Arabic diacritics). */
+    internal fun isCombiningMark(ch: Char): Boolean {
+        val type = Character.getType(ch)
+        return type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt()
     }
 
     private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
@@ -322,6 +346,10 @@ object PdfGenerator {
                         var count = paint.breakText(remaining, true, maxWidth, measured)
                         if (count <= 0) count = 1
                         if (count < remaining.length && Character.isHighSurrogate(remaining[count - 1]) && Character.isLowSurrogate(remaining[count])) count = if (count > 1) count - 1 else 2
+                        // Never split between a base character and its combining marks.
+                        while (count > 1 && count < remaining.length && isCombiningMark(remaining[count])) {
+                            count -= 1
+                        }
                         val chunk = remaining.substring(0, count)
                         remaining = remaining.substring(count)
                         if (remaining.isNotEmpty()) {
