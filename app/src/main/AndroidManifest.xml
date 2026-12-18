@@ -12,8 +12,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- No legacy storage permissions: exports go through MediaStore (API 29+), an app-private
+         Downloads folder behind FileProvider (pre-29), or the SAF picker for import. -->
+
 
     <application
         android:name=".LifeFreshApplication"
