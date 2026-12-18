@@ -658,6 +658,40 @@ All paths below relative to `TEST/` unless specified. Existing tests should be e
 - PR status: report actual state/URL; error-fix PRs follow standing approval in root `AGENTS.md`, all other merges require explicit user approval.
 ```
 
+### Batch A4 evidence report (P1 reminders/reports/Android runtime)
+
+```md
+## Batch A4 / 2026-12-16 / branch arena/06aa44bd-lifefreshquicknotepro / base c980511
+- Scope implemented: A4-01 (recurring reminders, strict parsing, process recovery) [PR #22];
+  A4-02 (MediaPlayer lifecycle, custom audio import) [PR #23];
+  A4-03 (PDF report correctness/privacy) [PR #25];
+  A4-04 (save/share storage correctness) [PR #26];
+  A4-05 (localization, accessibility, permission UX) [PR #27].
+  Final sweep: removed redundant isFakeBoldText (explicit BOLD_TYPEFACE retained).
+- Files changed (exact paths):
+  A4-01: audio/{AlarmReceiver,ReminderScheduler,AlarmService,BootReceiver,AlarmActions,AlarmSoundResolver,ReminderPolicy}.kt, ui/viewmodel/CRMViewModel.kt, AndroidManifest.xml, test audio/ReminderPolicyTest.kt, audio/GuestReminderAlarmOwnershipTest.kt
+  A4-02: audio/{AlarmPlayerSupport,CustomAlarmAudioImporter,AlarmSynthesizer,AlarmService,ReminderScheduler}.kt, ui/viewmodel/CRMViewModel.kt, test CustomAudioImportPolicyTest.kt
+  A4-03: pdf/PdfGenerator.kt, test PdfGeneratorTest.kt
+  A4-04: AndroidManifest.xml (dead maxSdk28 storage permissions removed; exports use MediaStore Q+ / app-private pre-Q + FileProvider; import via SAF)
+  A4-05: res/values{,-hi,-ta,-ur}/strings.xml, audio/AlarmService.kt, MainActivity.kt, ui/screens/{SettingsTab,LeadFormDialog,Components}.kt, ui/screens/settings/SettingsApiKeysScreen.kt, data/AppStrings.kt
+- Findings reproduced (evidence / test):
+  A4-01: roll-forward covers long-overdue anchors, month-end/leap clamping, unknown/invalid repeat rejection (ReminderPolicyTest, pure JVM).
+  A4-02: broken-asset fallback exactly once; null/oversize/non-audio/failing stream preserves previous audio; imports atomically replaced (CustomAudioImportPolicyTest + importer rewrite).
+  A4-03: malformed legacy diseases arrays sanitized per-token; JSONArray honours escaped commas/quotes; Other-only substitution; archived/draft never included (generator-level reportLeads filter).
+  A4-04: MediaStore IS_PENDING flow publishes only counted non-empty writes; row deleted on open/write/publish failure; Robolectric at SDK 28 (SecureExportFilesTest).
+  A4-05: no RECORD_AUDIO declared; AI/voice compile-time gated; icon-only actions carry content descriptions; 48dp touch targets; false 7-day grace-period text corrected to truthful text.
+- Fix rationale and alternative considered: see per-PR bodies (#22,#23,#24,#25,#26,#27).
+- New or updated tests: ReminderPolicyTest (extensive), GuestReminderAlarmOwnershipTest, CustomAudioImportPolicyTest, SecureExportFilesTest, PdfGeneratorTest (+6 cases).
+- Commands actually run / exit codes / results: tree-sitter parse of all edited Kotlin (OK; SettingsTab shows two pre-existing hiccups identical to HEAD), XML minidom parse of all 4 strings.xml (OK), xmllint-equivalent manifest parse (OK), git diff --check (clean). Gradle build/tests/lint NOT run (owner-reserved per AGENTS.md); NOT claimed as passing.
+- Device/SDK and build variant: NONE — no emulator/device runs performed or observed.
+- Unverified external dependencies / blocked tasks: A4 device acceptance (recurring alarm incl. reboot/timezone/Doze, A4-02 custom-audio matrix, A4-03 Unicode/multi-page PDF, A4-04 API 24/28/29+ permission-denied, A4-05 TalkBack flows/4-locale crash-free) UNVERIFIED; requires owner device run. A3-07 live email-change verification also outstanding.
+- Privacy, security and migration impact: reports share private dir only via FileProvider (reports/backups/downloads roots); no new permissions; no public storage access anywhere; AI/mic stays disabled (ReleaseFeatureFlags.AI_FEATURES_ENABLED=false); no migrations in A4.
+- Backward compatibility / rollback and hotfix strategy: each A4 PR is an isolated merge; rollback = revert the merge commit; no schema/migration changes.
+- Remaining checklist items and next batch: A4-exit real-device smoke + regression (owner), then Batch A5 (Google Play policy compliance), Batch A6.
+- User approval required: merge of this final sweep PR (explicit, given).
+- PR status: #22..#27 MERGED into main (fd624f46 d80edf3 c380e69 c30799b c980511); final sweep PR shown by owner.
+```
+
 ### Gate tracker (manual; do not tick from plan alone)
 
 | Gate | Must be true | Status |
