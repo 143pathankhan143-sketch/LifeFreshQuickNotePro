@@ -57,7 +57,7 @@ object AlarmSynthesizer {
                     AudioTrack.Builder()
                         .setAudioAttributes(
                             AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setUsage(AudioAttributes.USAGE_ALARM)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                 .build()
                         )
@@ -74,7 +74,7 @@ object AlarmSynthesizer {
                 } else {
                     @Suppress("DEPRECATION")
                     AudioTrack(
-                        AudioManager.STREAM_MUSIC,
+                        AudioManager.STREAM_ALARM,
                         sampleRate,
                         AudioFormat.CHANNEL_OUT_MONO,
                         AudioFormat.ENCODING_PCM_16BIT,
