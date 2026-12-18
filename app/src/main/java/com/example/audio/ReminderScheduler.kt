@@ -113,62 +113,56 @@ object ReminderScheduler {
         val alarmUseCustom = sharedPrefs.getBoolean("alarm_use_custom", false)
         val customPath = sharedPrefs.getString("alarm_custom_path", null)
 
-        val volumeFactor = when (alarmVolume.lowercase()) {
-            "low" -> 0.20f
-            "high" -> 1.0f
-            else -> 0.60f
+        val volumeFactor = AlarmSoundResolver.getVolumeFactor(alarmVolume)
+
+        // Custom file first, then bundled asset; any failure releases the
+        // partially initialized player and falls back exactly once.
+        var player: android.media.MediaPlayer? = null
+
+        if (alarmUseCustom && customPath != null && java.io.File(customPath).exists()) {
+            player = AlarmPlayerSupport.startAlarmPlayer(
+                loop = true,
+                volumeFactor = volumeFactor,
+                configure = { p -> p.setDataSource(customPath) }
+            )
+            if (player == null) {
+                Log.e(TAG, "Custom alarm file failed to start; falling back to bundled asset")
+            }
         }
 
-        try {
-            val player = android.media.MediaPlayer()
-            var isStarted = false
-            
-            if (alarmUseCustom && customPath != null && java.io.File(customPath).exists()) {
-                try {
-                    player.setDataSource(customPath)
-                    player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC)
-                    player.isLooping = true
-                    player.setVolume(volumeFactor, volumeFactor)
-                    player.prepare()
-                    player.start()
-                    Log.d(TAG, "Alarm sound started")
-                    isStarted = true
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to play custom sound; falling back to assets", e)
-                }
-            }
-
-            if (!isStarted) {
-                val assetName = AlarmSoundResolver.getSoundAssetPath(alarmSound)
-                try {
-                    val fd = context.assets.openFd(assetName)
-                    player.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
-                    fd.close()
-                    player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC)
-                    player.isLooping = true
-                    player.setVolume(volumeFactor, volumeFactor)
-                    player.prepare()
-                    player.start()
-                    Log.d(TAG, "Alarm sound started")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed playing asset; falling back to synthesizer", e)
+        if (player == null) {
+            val assetName = AlarmSoundResolver.getSoundAssetPath(alarmSound)
+            try {
+                val descriptor = context.assets.openFd(assetName)
+                player = try {
+                    AlarmPlayerSupport.startAlarmPlayer(
+                        loop = true,
+                        volumeFactor = volumeFactor,
+                        configure = { p -> p.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length) }
+                    )
+                } finally {
                     try {
-                        AlarmSynthesizer.playAlarmSound(alarmSound, alarmVolume, loop = true)
-                    } catch (ex: Exception) {
-                        Log.e(TAG, "Synthesizer fallback failed too", ex)
+                        descriptor.close()
+                    } catch (e: Exception) {
+                        // Best effort.
                     }
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed playing asset; falling back to synthesizer", e)
+                player = null
             }
-            
-            ringingPlayer = player
-        } catch (e: Exception) {
-            Log.e(TAG, "Error starting alarm sound playback", e)
+        }
+
+        if (player == null) {
             try {
                 AlarmSynthesizer.playAlarmSound(alarmSound, alarmVolume, loop = true)
             } catch (ex: Exception) {
                 Log.e(TAG, "Synthesizer fallback failed too", ex)
             }
+            return
         }
+
+        ringingPlayer = player
     }
 
     fun stopRingingSound() {

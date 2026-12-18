@@ -7,8 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.IBinder
@@ -323,67 +321,51 @@ class AlarmService : Service() {
         val alarmUseCustom = sharedPrefs.getBoolean("alarm_use_custom", false)
         val alarmCustomPath = sharedPrefs.getString("alarm_custom_path", null)
 
-        var playedCustom = false
+        val volumeFactor = AlarmSoundResolver.getVolumeFactor(alarmVolume)
+
         if (alarmUseCustom && alarmCustomPath != null) {
             val customFile = java.io.File(alarmCustomPath)
             if (customFile.exists()) {
-                try {
-                    mediaPlayer = MediaPlayer().apply {
-                        setDataSource(alarmCustomPath)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                            setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                    .build()
-                            )
-                        } else {
-                            @Suppress("DEPRECATION")
-                            setAudioStreamType(AudioManager.STREAM_ALARM)
-                        }
-                        val volumeFactor = when (alarmVolume.lowercase()) {
-                            "low" -> 0.20f
-                            "high" -> 1.0f
-                            else -> 0.60f
-                        }
-                        setVolume(volumeFactor, volumeFactor)
-                        isLooping = true
-                        prepare()
-                        start()
-                    }
-                    playedCustom = true
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to play custom audio file. Falling back to asset.", e)
+                // startAlarmPlayer releases the partially initialized player on
+                // any failure and falls back exactly once.
+                val player = AlarmPlayerSupport.startAlarmPlayer(
+                    loop = true,
+                    volumeFactor = volumeFactor,
+                    configure = { p -> p.setDataSource(alarmCustomPath) },
+                    onCompleted = { mediaPlayer = null }
+                )
+                if (player != null) {
+                    mediaPlayer = player
+                } else {
+                    Log.e(TAG, "Failed to play custom audio file. Falling back to bundled asset.")
                 }
             }
         }
 
-        if (!playedCustom) {
+        if (mediaPlayer == null) {
             val assetName = AlarmSoundResolver.getSoundAssetPath(alarmSound)
 
             try {
-                val fd = serviceContext.assets.openFd(assetName)
-                mediaPlayer = MediaPlayer().apply {
-                    setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
-                    fd.close()
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .build()
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        setAudioStreamType(AudioManager.STREAM_ALARM)
+                val descriptor = serviceContext.assets.openFd(assetName)
+                val player = try {
+                    AlarmPlayerSupport.startAlarmPlayer(
+                        loop = true,
+                        volumeFactor = volumeFactor,
+                        configure = { p -> p.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length) },
+                        onCompleted = { mediaPlayer = null }
+                    )
+                } finally {
+                    try {
+                        descriptor.close()
+                    } catch (e: Exception) {
+                        // Best effort.
                     }
-
-                    val volumeFactor = AlarmSoundResolver.getVolumeFactor(alarmVolume)
-                    setVolume(volumeFactor, volumeFactor)
-                    isLooping = true
-                    prepare()
-                    start()
+                }
+                if (player != null) {
+                    mediaPlayer = player
+                } else {
+                    Log.e(TAG, "Failed playing asset ringtone; falling back to synthesizer")
+                    AlarmSynthesizer.playAlarmSound(alarmSound, alarmVolume, loop = true)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed playing asset ringtone; falling back to synthesizer", e)

@@ -6,7 +6,6 @@ import com.example.R
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
-import android.media.AudioManager
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -57,8 +56,6 @@ import kotlin.coroutines.resumeWithException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -2398,43 +2395,27 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
     }
 
     fun registerCustomAudioFile(context: Context, uri: Uri): Boolean {
-        // Copy audio file safely to Sandbox to guarantee proper offline plays!
-        return try {
-            val cursor = context.contentResolver.query(uri, null, null, null, null)
-            var name = "custom_alarm.wav"
-            cursor?.use {
-                if (it.moveToFirst()) {
-                    val nameIndex = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex != -1) {
-                        name = it.getString(nameIndex)
-                    }
-                }
-            }
-
-            val sandboxFile = File(context.filesDir, "custom_alarm.audio")
-            val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-            val outputStream: OutputStream = sandboxFile.outputStream()
-            
-            inputStream?.use { input ->
-                outputStream.use { output ->
-                    input.copyTo(output)
-                }
-            }
-
-            customAudioFilename.value = name
-            sharedPrefs.edit()
-                .putString("alarm_custom_filename", name)
-                .putString("alarm_custom_path", sandboxFile.absolutePath)
-                .apply()
-            true
-        } catch (e: Exception) {
-            com.example.util.SafeDiagnostics.e("CRMViewModel", "Operation failed", e)
-            false
+        // Copy, byte-bound and decodability-check the picked file into app-private
+        // storage first; only on full success swap it in and persist settings.
+        // Any failure leaves the previously stored custom alarm untouched.
+        val result = com.example.audio.CustomAlarmAudioImporter.importFromUri(context, uri)
+        if (!result.success) {
+            com.example.util.SafeDiagnostics.w("CRMViewModel", "Custom audio import rejected: ${result.reason}")
+            return false
         }
+
+        val name = result.displayName ?: com.example.audio.CustomAlarmAudioImporter.TARGET_FILE_NAME
+        val sandboxFile = File(context.filesDir, com.example.audio.CustomAlarmAudioImporter.TARGET_FILE_NAME)
+        customAudioFilename.value = name
+        sharedPrefs.edit()
+            .putString("alarm_custom_filename", name)
+            .putString("alarm_custom_path", sandboxFile.absolutePath)
+            .apply()
+        return true
     }
 
     fun removeCustomAudio(context: Context) {
-        val sandboxFile = File(context.filesDir, "custom_alarm.audio")
+        val sandboxFile = File(context.filesDir, com.example.audio.CustomAlarmAudioImporter.TARGET_FILE_NAME)
         if (sandboxFile.exists()) {
             sandboxFile.delete()
         }
@@ -2451,23 +2432,37 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
         stopAlarmSound()
 
         val assetName = com.example.audio.AlarmSoundResolver.getSoundAssetPath(soundName)
+        val volumeFactor = com.example.audio.AlarmSoundResolver.getVolumeFactor(volumeLevel)
 
-        try {
+        // A player that fails to configure/prepare/start is released by the
+        // helper and we fall back to the synthesizer exactly once.
+        val player = try {
             val fd = getApplication<Application>().assets.openFd(assetName)
-            customMediaPlayer = android.media.MediaPlayer().apply {
-                setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
-                fd.close()
-
-                setAudioStreamType(AudioManager.STREAM_MUSIC)
-                isLooping = loop
-                val volumeFactor = com.example.audio.AlarmSoundResolver.getVolumeFactor(volumeLevel)
-                setVolume(volumeFactor, volumeFactor)
-                prepare()
-                start()
+            val started = try {
+                com.example.audio.AlarmPlayerSupport.startAlarmPlayer(
+                    loop = loop,
+                    volumeFactor = volumeFactor,
+                    configure = { p -> p.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length) },
+                    onCompleted = { customMediaPlayer = null }
+                )
+            } finally {
+                try {
+                    fd.close()
+                } catch (e: Exception) {
+                    // Best effort.
+                }
             }
-            com.example.util.SafeDiagnostics.d("CRMViewModel", "MediaPlayer playing asset ringtone: $assetName")
+            started
         } catch (e: Exception) {
-            com.example.util.SafeDiagnostics.e("CRMViewModel", "Failed to play asset ringtone: $assetName, falling back to legacy synthesizers.", e)
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Failed to play asset ringtone: $assetName", e)
+            null
+        }
+
+        if (player != null) {
+            customMediaPlayer = player
+            com.example.util.SafeDiagnostics.d("CRMViewModel", "MediaPlayer playing asset ringtone: $assetName")
+        } else {
+            com.example.util.SafeDiagnostics.e("CRMViewModel", "Falling back to legacy synthesizers for $assetName")
             try {
                 AlarmSynthesizer.playAlarmSound(soundName, volumeLevel, loop)
             } catch (ex: Exception) {
@@ -2525,18 +2520,22 @@ class CRMViewModel(application: Application, private val savedStateHandle: Saved
                     customMediaPlayer?.stop()
                     customMediaPlayer?.release()
                 } catch (e: Exception) {}
+                customMediaPlayer = null
 
                 try {
-                    customMediaPlayer = android.media.MediaPlayer().apply {
-                        setDataSource(customPath)
-                        setAudioStreamType(AudioManager.STREAM_MUSIC)
-                        isLooping = isLoop
-                        val volumeFactor = AlarmSynthesizer.getVolumeFactor(alarmVolume.value)
-                        setVolume(volumeFactor, volumeFactor)
-                        prepare()
-                        start()
+                    customMediaPlayer = com.example.audio.AlarmPlayerSupport.startAlarmPlayer(
+                        loop = isLoop,
+                        volumeFactor = AlarmSynthesizer.getVolumeFactor(alarmVolume.value),
+                        configure = { p -> p.setDataSource(customPath) },
+                        onCompleted = { customMediaPlayer = null }
+                    )
+                    if (customMediaPlayer != null) {
+                        com.example.util.SafeDiagnostics.d("CRMViewModel", "MediaPlayer playing custom sound")
+                    } else {
+                        com.example.util.SafeDiagnostics.e("CRMViewModel", "MediaPlayer failed playing custom audio, falling back.")
+                        // Fall back to synthesizers if media player fails to load file structures
+                        playAlarmSound(alarmSound.value, alarmVolume.value, isLoop)
                     }
-                    com.example.util.SafeDiagnostics.d("CRMViewModel", "MediaPlayer playing custom sound")
                 } catch (e: Exception) {
                     com.example.util.SafeDiagnostics.e("CRMViewModel", "MediaPlayer failed playing custom audio, falling back.", e)
                     // Fall back to synthesizers if media player fails to load file structures
