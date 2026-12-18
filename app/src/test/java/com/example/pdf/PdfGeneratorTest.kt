@@ -44,5 +44,35 @@ class PdfGeneratorTest {
         assertEquals("", PdfGenerator.diseaseLabels("", ""))
     }
 
+    @Test fun diseasesHandleEscapedCommasAndQuotes() {
+        // JSON arrays honour escaped commas: the comma inside a string is NOT a separator.
+        assertEquals("Other, Quoted, comma", PdfGenerator.diseaseLabels("[\"Other\",\"Quoted, comma\"]", ""))
+        assertEquals("A\"B", PdfGenerator.diseaseLabels("[\"A\\\"B\"]", ""))
+        // Non-string entries are skipped safely.
+        assertEquals("x, y", PdfGenerator.diseaseLabels("[\"x\",5,\"y\"]", ""))
+        // Empty array renders as empty.
+        assertEquals("", PdfGenerator.diseaseLabels("[]", ""))
+        // otherDisease is only substituted for explicit "Other" entries, never appended on its own.
+        assertEquals("x", PdfGenerator.diseaseLabels("[\"x\"]", "Unrelated detail"))
+    }
+
+    @Test fun diseasesHandleMalformedLegacyInput() {
+        // Unterminated array falls back to legacy splitting without crashing.
+        assertEquals("a, b", PdfGenerator.diseaseLabels("[\"a\", \"b\"", ""))
+        assertEquals("a, b", PdfGenerator.diseaseLabels("[a, b", ""))
+        // Completely unparseable content still returns a trimmed, printable label.
+        assertEquals("a, b", PdfGenerator.diseaseLabels("a, b,", ""))
+        // Trailing garbage in a plain string is harmless.
+        assertEquals("Diabetes", PdfGenerator.diseaseLabels("Diabetes,", ""))
+    }
+
+    @Test fun combiningMarkDetectionForComplexScripts() {
+        // Devanagari vowel sign (combining), Arabic fatha (combining)
+        assertTrue(PdfGenerator.isCombiningMark('\u093E'))
+        assertTrue(PdfGenerator.isCombiningMark('\u064E'))
+        assertFalse(PdfGenerator.isCombiningMark('A'))
+        assertFalse(PdfGenerator.isCombiningMark('\u0915')) // Devanagari KA consonant is not a combining mark
+    }
+
     private fun lead(id: String, status: String) = LeadEntity(id, "$id@example.test", "9876543210", "[]", "", "Self", "", status, "", "", "", "Pending", ownerUid = "synthetic-owner")
 }
