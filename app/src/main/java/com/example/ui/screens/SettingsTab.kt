@@ -3336,7 +3336,7 @@ fun SettingsTab(
                 if (success) {
                     Toast.makeText(
                         context,
-                        "Language pack removed",
+                        context.getString(R.string.settings_lang_pack_removed),
                         Toast.LENGTH_SHORT
                     ).show()
                 }

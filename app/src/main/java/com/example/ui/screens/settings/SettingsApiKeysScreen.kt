@@ -202,7 +202,7 @@ fun SettingsApiKeysScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("btn_api_keys_back")) {
                 Icon(
                     imageVector = Icons.Default.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = stringResource(R.string.cd_back),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

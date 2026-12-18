@@ -1176,4 +1176,17 @@
     <string name="settings_cloud_online">इंटरनेट उपलब्ध है; क्लाउड पहुँच जाँचने के लिए कनेक्शन जाँचें।</string>
     <string name="settings_cloud_online_badge">इंटरनेट उपलब्ध</string>
     <string name="crm_cloud_found_drafts">%1$d क्लाउड ग्राहक मिले; मालिक की समीक्षा के लिए %2$d पुराने ड्राफ्ट सुरक्षित रखे गए हैं।</string>
+    <string name="alarm_channel_name">अलार्म रिमाइंडर</string>
+    <string name="alarm_channel_desc">सिस्टम अलार्म क्लॉक रिमाइंडर सूचनाएं।</string>
+    <string name="alarm_action_snooze_5m">स्नूज़ (5 मिनट)</string>
+    <string name="what_new_item_1">Dashboard, Leads, Reports और Settings में सुधरा हुआ प्रीमियम डिज़ाइन।</string>
+    <string name="what_new_item_2">सुरक्षित Cloud Backup, Cloud Restore और Automatic Sync नियंत्रण जोड़े गए।</string>
+    <string name="what_new_item_3">साफ़ quick actions, Archive/Restore और सुरक्षित Delete confirmation के साथ Lead management में सुधार।</string>
+    <string name="what_new_item_4">Compact reminders, coaching notes और स्पष्ट activity जानकारी के साथ Client Profiles में सुधार।</string>
+    <string name="what_new_item_5">पेशेवर CRM PDF रिपोर्ट डाउनलोड, शेयरिंग और रिपोर्ट गाइड जोड़ी गई।</string>
+    <string name="what_new_item_6">तुरंत save feedback और स्पष्ट permission status के साथ Alarm Settings में सुधार।</string>
+    <string name="what_new_item_7">बेहतर navigation, Light/Dark theme पठनीयता, accessibility और overall stability में सुधार।</string>
+    <string name="cd_clear_search">खोज साफ़ करें</string>
+    <string name="settings_lang_pack_removed">भाषा पैक हटाया गया</string>
+    <string name="voice_mic_permission_needed">माइक्रोफ़ोन की अनुमति चाहिए - सेटिंग्स में Record audio की अनुमति दें।</string>
 </resources>

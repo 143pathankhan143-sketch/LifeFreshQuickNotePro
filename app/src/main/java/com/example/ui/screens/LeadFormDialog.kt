@@ -431,7 +431,7 @@ fun LeadFormDialog(
                     ) {
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ArrowBack,
@@ -455,7 +455,7 @@ fun LeadFormDialog(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("lead_form_close")
                     ) {
                         Icon(
@@ -696,7 +696,7 @@ fun LeadFormDialog(
                                                         imageVector =
                                                             Icons.Default.Close,
                                                         contentDescription =
-                                                            "Clear Search"
+                                                            stringResource(R.string.cd_clear_search)
                                                     )
                                                 }
                                             }
