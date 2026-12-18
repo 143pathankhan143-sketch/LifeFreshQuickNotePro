@@ -217,6 +217,7 @@ fun SettingsTab(
 
     val syncPreferences = remember { SyncPreferences(context) }
     var autoSyncEnabled by remember { mutableStateOf(syncPreferences.isAutomaticSyncEnabled()) }
+    var showAutoSyncConsent by remember { mutableStateOf(false) }
     var showSyncDetailsDialog by remember { mutableStateOf(false) }
     var isSyncingNow by remember { mutableStateOf(false) }
     val isOperationRunning = activeOperationProgress != null || isSyncingNow
@@ -1056,13 +1057,14 @@ fun SettingsTab(
                                                     errorDialogGuidance = context.getString(R.string.settings_cloud_guest_actions)
                                                     return@Switch
                                                 }
-                                                autoSyncEnabled = checked
-                                                SyncScheduler.setEnabled(context, checked)
                                                 if (checked) {
-                                                    SyncScheduler.enqueueMutationSync(context)
-                                                } else {
-                                                    WorkManager.getInstance(context).cancelUniqueWork(com.example.sync.AutoSyncWorker.WORK_NAME_MUTATION)
+                                                    // Sensitive sharing: require affirmative consent with clear text first.
+                                                    showAutoSyncConsent = true
+                                                    return@Switch
                                                 }
+                                                autoSyncEnabled = false
+                                                SyncScheduler.setEnabled(context, false)
+                                                WorkManager.getInstance(context).cancelUniqueWork(com.example.sync.AutoSyncWorker.WORK_NAME_MUTATION)
                                             },
                                             modifier = Modifier.testTag("automatic_sync_toggle")
                                         )
@@ -2207,6 +2209,54 @@ fun SettingsTab(
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
                     Text(stringResource(R.string.common_done), fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        )
+    }
+
+    // Automatic Cloud Sync consent (A5-01): shown before the first transfer in this process.
+    if (showAutoSyncConsent) {
+        AlertDialog(
+            onDismissRequest = { showAutoSyncConsent = false },
+            shape = RoundedCornerShape(24.dp),
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.CloudUpload,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text(stringResource(R.string.sync_consent_title), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+            },
+            text = {
+                Text(stringResource(R.string.sync_consent_msg), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAutoSyncConsent = false
+                        autoSyncEnabled = true
+                        SyncScheduler.setEnabled(context, true)
+                        SyncScheduler.enqueueMutationSync(context)
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LifeFreshGreen),
+                    modifier = Modifier.height(44.dp).testTag("btn_enable_auto_sync")
+                ) {
+                    Text(stringResource(R.string.sync_consent_enable), fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showAutoSyncConsent = false },
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.height(44.dp).testTag("btn_cancel_auto_sync")
+                ) {
+                    Text(stringResource(R.string.common_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
