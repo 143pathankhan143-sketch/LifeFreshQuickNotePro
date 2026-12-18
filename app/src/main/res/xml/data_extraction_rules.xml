@@ -11,6 +11,8 @@
         <exclude domain="sharedpref" path="daily_ai_usage_prefs.xml" />
         <exclude domain="sharedpref" path="lifefresh_ai_credentials.xml" />
         <exclude domain="file" path="custom_alarm.audio" />
+        <!-- Private Downloads: sensitive JSON backups/PDF reports excluded from backup/transfer. -->
+        <exclude domain="file" path="downloads/" />
         <!-- Language code is non-sensitive; voice notes/TTS live in cacheDir and are not backed up. -->
     </cloud-backup>
 
@@ -25,6 +27,8 @@
         <exclude domain="sharedpref" path="daily_ai_usage_prefs.xml" />
         <exclude domain="sharedpref" path="lifefresh_ai_credentials.xml" />
         <exclude domain="file" path="custom_alarm.audio" />
+        <!-- Private Downloads: sensitive JSON backups/PDF reports excluded from backup/transfer. -->
+        <exclude domain="file" path="downloads/" />
         <!-- Language code is non-sensitive; voice notes/TTS live in cacheDir and are not transferred. -->
     </device-transfer>
 </data-extraction-rules>

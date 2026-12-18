@@ -11,5 +11,7 @@
     <exclude domain="sharedpref" path="daily_ai_usage_prefs.xml" />
     <exclude domain="sharedpref" path="lifefresh_ai_credentials.xml" />
     <exclude domain="file" path="custom_alarm.audio" />
+    <!-- Private Downloads: sensitive JSON backups/PDF reports must not ride cloud backup or device transfer. -->
+    <exclude domain="file" path="downloads/" />
     <!-- Language prefs contain only a selected language code. Voice notes/TTS are cacheDir, not backup data. -->
 </full-backup-content>
