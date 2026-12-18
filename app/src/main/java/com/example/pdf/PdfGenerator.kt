@@ -80,7 +80,6 @@ object PdfGenerator {
             color = lifeFreshGreen
             textSize = 20f
             isAntiAlias = true
-            isFakeBoldText = true
             typeface = BOLD_TYPEFACE
         }
 
@@ -95,7 +94,6 @@ object PdfGenerator {
             color = lifeFreshGreen
             textSize = 14f
             isAntiAlias = true
-            isFakeBoldText = true
             typeface = BOLD_TYPEFACE
         }
 
@@ -108,7 +106,6 @@ object PdfGenerator {
             color = Color.WHITE
             textSize = 9f
             isAntiAlias = true
-            isFakeBoldText = true
             typeface = BOLD_TYPEFACE
         }
 
